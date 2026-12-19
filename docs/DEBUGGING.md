@@ -284,6 +284,60 @@ prefix. Bare keys now prove the opposite: `\x1b[15~` (F5), `\x1bOQ` (F2) and
 reports are SGR 1006: `\x1b[<0;COL;ROWM` presses and `...m` releases. Row 1 is
 the menu bar — a click there opens a menu and swallows the keys that follow.
 
+## Tracing tab changes
+
+The [tab guide](TABS.md) describes the visible behavior. To reproduce a
+switch, save, detach and restart in an isolated test home, run the focused
+test from a configured checkout.
+
+```sh
+make test-runtime
+SUPERTERM_TEST_BIN="$PWD/bin/superterm-test" python3 test/session_tabs_test.py
+```
+
+The test drives a real terminal with a custom prefix. It makes a background
+shell write more than one PTY buffer, moves and minimizes a window, maximizes
+another tab, checks two attached clients and restarts from the saved profile.
+A successful switch keeps the same session ID and socket. A restart from
+the profile creates a different ID.
+
+### Following a switch through the source
+
+1. **Request.** `TSuperApp.TabCommand` in `src/st_fvui.pas` sends
+   `FRAME_TAB` (44) on the existing connection. The pane field holds the
+   operation. Selection carries a zero-based index as text and rename
+   carries the new label. The client advertises `ATTACH_CAP_TABS` (2) in
+   protocol 16. The server rejects a change while a viewer lacks that
+   capability or a layout lease is held.
+2. **State.** In `src/st_server.pas`, `TDetachedSession.ChangeTab` stops
+   pane workers, cancels previews and updates the ordered `FTabs` array.
+   The selected slot refers to the session itself. Other `TTabState`
+   objects keep their layouts, window geometry, focus, titles, PTYs and
+   terminal screens. `psBackground` in the main poll loop continues to
+   drain hidden PTYs into their screens. Only the selected tab streams
+   output to viewers.
+3. **Display.** The server increments its revision and sends
+   `FRAME_SESSION`, one `FRAME_SCREEN` per selected pane and `FRAME_READY`.
+   The optional session tail carries the active index, count and ordered
+   names. `TSuperApp.ReceiveTab` collects screens in order before replacing
+   the old views. An empty tab goes straight to `FRAME_READY`.
+4. **Acknowledgement.** Each viewer sends `FRAME_TAB_ACK` (45) with the
+   installed revision. Until it matches `TabPending`, the server ignores
+   that viewer's input and pane changes. This prevents a delayed keystroke
+   from reaching a different program that reused a pane index. Detach,
+   close and host size reports remain available.
+
+### Following a profile save
+
+`FRAME_CTL_TABS` (46) uses a separate control connection. The server pauses
+pane workers and captures all tab layouts in one reactor turn. The reply
+contains an INI profile with `tabs=1`. The client supplies the profile name
+and calls `UpsertUserProfileAtomic` in `src/st_profiles.pas` to check for
+conflicting edits and commit the file. Compare `windows`, `focused_window`
+and each tab's `focused_pane`, bounds and `icon_slot` when investigating a
+restore. `RestoreTabs` starts the remaining tabs from the same profile the
+client used to construct the selected desktop.
+
 ## Traps worth knowing before you measure
 
 - **A shell echoes what is typed**, and the echo carries the same words as the

@@ -72,6 +72,20 @@ otherwise the last dot separates the pane.
 `kill` always requires the session name. `send`, `capture` and the window
 commands always require an explicit target (`.` counts as explicit).
 
+### Which tab does a command target?
+
+Pane commands use the [selected tab](TABS.md). Pane numbers start at 1
+on each tab. For example, `superterm capture work:1` reads pane 1 on the
+tab currently selected in session `work`. Switching tabs can change which
+program that address reaches. This also applies to `send`, `new`, `focus`
+and window operations.
+
+The CLI has no tab selector. Check `superterm list work` before sending
+input. Another viewer can still switch tabs between commands. Give
+automation a separate session when it needs a stable target. Session
+operations such as `attach`, `rename-session` and `kill` apply to the
+entire session.
+
 ### Sessions
 
 ```
@@ -83,8 +97,9 @@ superterm rename-session SESSION NEW_NAME
 superterm --session NAME         name the session created at launch
 ```
 
-`list` prints NAME, PROFILE, PANES, CLIENTS and CREATED. With a session
-argument it prints per pane: index, title, type (`local`/`ssh`/`command`),
+`list` prints NAME, PROFILE, PANES, CLIENTS and CREATED. PANES counts
+windows on the selected tab. With a session argument it lists that tab's
+windows with their index, title, type (`local`/`ssh`/`command`),
 target (`user@host`), the live running command, terminal size, scrollback
 lines and flags (`*` focused, `M` minimized, `Z` zoomed, `!` dead).
 
@@ -156,9 +171,9 @@ Sessions.
 
 `resize` accepts a normal or minimized window. A maximized/fullscreen pane must
 be restored first so its canonical frame and PTY cannot describe different grids.
-The control CLI deliberately refuses to close the last pane; use `kill` to
-terminate the session, or close it inside the UI when an empty live desktop is
-what you want.
+The CLI refuses to close the last pane on the selected tab. Use `Ctrl-Q k`
+in the UI to leave that tab empty, or `Ctrl-Q u` to close the tab if other
+tabs remain. **`superterm kill SESSION` ends every tab in the session.**
 
 ### Exit codes
 
@@ -186,10 +201,10 @@ superterm list prod
 ### Multi-user sessions
 
 Up to 8 clients can attach to one session (`superterm attach` from several
-terminals). The daemon owns one desktop: window positions and sizes, minimize,
-zoom, fullscreen and focus are the same for every client. Input from all
-viewers remains enabled and the daemon processes it in arrival order. The
-desktop has one canonical character size retained by its profile/session.
+terminals). The daemon owns one desktop per tab. Every client shares the
+selected tab, window positions, sizes, minimized icons, zoom, fullscreen
+and focus. The daemon processes input from all viewers in arrival order.
+Each desktop has its own canonical character size.
 Attach and physical `SIGWINCH` reports are client metadata only: they never
 adapt the desktop or send `TIOCSWINSZ` to a pane. A smaller terminal receives
 horizontal and vertical scrollbars for a viewport initially anchored at
@@ -225,8 +240,8 @@ A stalled client pauses output briefly and is disconnected after a grace
 period so it can never block the session. Legacy (pre-3.0) clients still
 attach exclusively, exactly as before.
 
-`Ctrl-Q d` disconnects only that viewer. No save or restore occurs: the live
-daemon object remains exactly as it was, and the next attach receives it.
+`Ctrl-Q d` disconnects only that viewer. All tabs keep running. The next
+attach receives the current tab and can switch to any other tab.
 
 Exiting an interactive client with `Ctrl-Q x` disconnects only that client while
 another UI is attached. The last interactive client to exit closes the
@@ -294,6 +309,18 @@ esta gana; en caso contrario, el último punto separa el panel.
 órdenes de ventanas exigen siempre destino explícito (`.` cuenta como
 explícito).
 
+### ¿A qué pestaña llega una orden?
+
+Las órdenes de panel se aplican a la pestaña seleccionada. La numeración
+empieza en 1 dentro de cada pestaña. Por ejemplo, `superterm capturar obra:1`
+lee el primer panel de la pestaña activa de la sesión `obra`. Si otro cliente
+cambia de pestaña, la misma orden puede llegar a otro programa.
+
+La CLI no ofrece un selector de pestaña. Consulta `superterm listar obra`
+antes de enviar texto. Para automatizaciones que necesiten un destino
+estable, usa una sesión independiente. Las órdenes `conectar`,
+`renombrar-sesion` y `matar` afectan a la sesión completa.
+
 ### Sesiones
 
 ```
@@ -305,8 +332,9 @@ superterm renombrar-sesion SESION NOMBRE
 superterm --sesion NOMBRE        nombra la sesión creada al arrancar
 ```
 
-`listar` imprime NOMBRE, PERFIL, PANELES, CLIENTES y CREADA. Con una
-sesión, imprime por panel: índice, título, tipo (`local`/`ssh`/`command`),
+`listar` imprime NOMBRE, PERFIL, PANELES, CLIENTES y CREADA. PANELES
+cuenta las ventanas de la pestaña seleccionada. Al indicar una sesión,
+muestra los paneles de esa pestaña con su índice, título, tipo (`local`/`ssh`/`command`),
 destino (`usuario@host`), el comando vivo, tamaño del terminal, líneas de
 historial y estado (`*` foco, `M` minimizada, `Z` zoom, `!` muerto).
 
@@ -371,9 +399,10 @@ superterm organizar SESION [rejilla|mosaico|cascada]
 `tamano` acepta una ventana normal o minimizada. Antes hay que restaurar un
 panel maximizado/fullscreen para que su marco canónico y su PTY no describan
 rejillas distintas.
-La CLI de control rechaza deliberadamente cerrar el último panel; usa `matar`
-para terminar la sesión, o ciérralo desde el IDE si quieres conservar un
-escritorio vivo vacío.
+La CLI rechaza el cierre del último panel de la pestaña activa. Pulsa
+`Ctrl-Q k` en la interfaz para dejar esa pestaña vacía, o `Ctrl-Q u` para
+cerrarla si hay otras abiertas. **`superterm matar SESION` cierra todas
+las pestañas de la sesión.**
 
 ### Códigos de salida
 
@@ -401,11 +430,11 @@ superterm listar prod
 ### Sesiones multiusuario
 
 Hasta 8 clientes pueden conectarse a una misma sesión (`superterm
-conectar` desde varios terminales). El daemon posee un único escritorio:
-posiciones y tamaños, minimizar, zoom y pantalla completa son iguales para
-todos, incluido el panel enfocado. La entrada de todos los clientes sigue
-habilitada y el daemon la procesa por orden de llegada. El perfil/sesión
-conserva un único tamaño canónico en caracteres. Un attach o un `SIGWINCH`
+conectar` desde varios terminales). El servidor mantiene un escritorio por
+pestaña. Todos los clientes comparten la pestaña seleccionada, el foco, las
+posiciones, los tamaños, los iconos minimizados, el zoom y la pantalla
+completa. El servidor procesa la entrada de todos por orden de llegada.
+Cada escritorio conserva sus propias dimensiones en caracteres. Un attach o un `SIGWINCH`
 físico solo actualiza metadatos del cliente: jamás adapta el escritorio ni
 envía `TIOCSWINSZ` a un panel. Un terminal pequeño obtiene barras horizontal y
 vertical para un área visible inicialmente anclada en `(0,0)`; uno grande deja
@@ -446,9 +475,11 @@ desconecta pasado un periodo de
 gracia, de modo que nunca bloquea la sesión. Los clientes antiguos (anteriores
 a 3.0) siguen conectando en exclusiva, igual que siempre.
 
-`Ctrl-Q d` desconecta únicamente ese visor. No se guarda ni se restaura nada:
-el objeto vivo del daemon queda exactamente como estaba y el siguiente attach
-lo recibe directamente.
+`Ctrl-Q d` desconecta únicamente ese cliente. Los programas de todas las
+pestañas siguen en ejecución. Al volver a conectar, verás la pestaña activa.
+Para reconstruir la distribución después de reiniciar el equipo, guarda
+todas las pestañas con `Ctrl-Q l` y elige el perfil en **Sesiones → Nueva
+sesión**.
 
 Salir de un cliente interactivo con `Ctrl-Q x` desconecta solo ese cliente
 mientras haya otra interfaz conectada. Cuando sale el último cliente

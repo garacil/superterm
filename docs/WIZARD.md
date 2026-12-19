@@ -23,12 +23,19 @@ The wizard collects every entry before replacing the current panes, so
 canceling at any point leaves the current workspace unchanged. It then tiles
 the resulting panes and focuses the first one.
 
+**Completing the wizard replaces the workspace.** If you are its last
+viewer, the old session and all its tabs close. To keep them running,
+choose **Sessions → New session** first and run the wizard there. To add
+a shell alongside the existing tabs, choose **Sessions → New tab** or
+press `Ctrl-Q a`. See [Tabs inside a session](TABS.md).
+
 Wizard panes are ad-hoc: they do not reference a window class and the wizard
 does not modify the configuration file or store credentials. For a
 reproducible setup, define window classes (`[class.*]`, or `Classes ->
 Manage classes...`) and reference them from a profile — or run the wizard
-once and use `Profiles -> Save current as profile...`, which remembers each
-pane's connection command.
+once and use `Profiles -> Save current as profile...`. A live server captures
+the command it observes for an ad-hoc pane. Review the saved command before
+relaunching it, especially if a connection script started another program.
 
 The connection command runs as a shell script under the configured login
 shell. When a post-connect command is present, the wizard feeds it to the

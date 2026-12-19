@@ -15,9 +15,10 @@
 ![SuperTerm connects from an ordinary interactive SSH client](screenshots/ssh-anywhere.png)
 
 `superterm` is a persistent, shared, multi-client terminal workspace for
-GNU/Linux and macOS. It puts up to 16 real PTY-backed terminals inside a
-Turbo Vision-style desktop, then keeps that desktop alive in a session daemon
-so you can detach, reconnect, move to another screen, or work in it together.
+GNU/Linux and macOS. A session holds up to 32 tabs, each with its own
+Turbo Vision-style desktop and up to 16 PTY-backed terminal windows.
+One server keeps all tabs alive so you can detach, reconnect, move to
+another screen or work together.
 
 **If your device has an SSH client, it already has a SuperTerm client.** If a
 device or hosted terminal can start a standard interactive SSH session, it can
@@ -30,6 +31,7 @@ ssh -p 8022 user@server
 
 **[Download 5.2.16](https://github.com/garacil/superterm/releases/latest)** ·
 **[Run it locally](#run-locally)** ·
+**[Organize windows in tabs](docs/TABS.md)** ·
 **[Publish it over SSH](#publish-it-over-ssh)** ·
 **[SSH deployment quickstart](docs/SSH_QUICKSTART.md)** ·
 **[Read the SSH guide](docs/SSH_SERVER.md)** ·
@@ -48,7 +50,7 @@ size and scrollback; every attached viewer sees the same focused desktop.
 | Work that outlives a terminal window | `Ctrl-Q d`, a dropped connection or closing an SSH terminal removes the viewer, not the live panes. Reconnect to the same desktop. |
 | The same workspace on another screen | Attach locally through a private Unix socket or remotely with ordinary interactive `ssh`; no SuperTerm-specific client is installed on the viewing device. |
 | A terminal you can share live | Up to 8 attached clients see the same panes, focus, layout and changes. Input is applied in arrival order, and a stalled viewer cannot block the others. |
-| More than one shell | Up to 16 PTY-backed panes can run local commands, remote SSH sessions and full-screen terminal applications. |
+| More than one shell | Each tab can run up to 16 PTY-backed panes with local commands, remote SSH sessions and full-screen terminal applications. |
 | Repeatable and scriptable workspaces | Profiles and window classes describe layouts; the bilingual CLI can create, focus, resize, feed and capture panes from another shell. |
 | Native, direct implementation | Free Pascal produces the optimized native binary; SuperTerm uses POSIX PTYs, `poll` and Unix sockets directly, without an external event-loop library. |
 
@@ -205,7 +207,7 @@ survive a host reboot; profiles and preferences do.
   sizes, minimized/maximized/fullscreen state and focus are shared; input is
   delivered in arrival order. Live move/resize outlines are synchronized, and
   per-pane leases allow different clients to manipulate different panes
-  concurrently. The desktop has one canonical character size stored with its
+  concurrently. Each tab has a logical desktop size stored with its
   profile/session. Attach and host `SIGWINCH` only change that viewer's local
   viewport: they never resize the desktop, its windows or its PTYs. A smaller
   terminal starts at desktop coordinate `(0,0)` and gets horizontal/vertical
@@ -708,8 +710,10 @@ state, so there are no separate "save and exit" or "exit without saving"
 paths. The explicit CLI `kill`
 command remains an immediate session-wide close. Inside the app, `Ctrl-Q s`
 opens the session picker to attach to or permanently close other sessions.
-`Ctrl-Q d` only detaches the viewer: the single live desktop remains exactly
-as it was, even with no viewers, and the next attach receives it directly.
+`Ctrl-Q d` detaches the viewer and leaves every tab running. Reattaching
+shows the tab currently selected in that session. To recreate the workspace
+after a reboot, save a profile with `Ctrl-Q l`. See [Tabs inside a
+session](docs/TABS.md) for a walkthrough and a two-tab example.
 
 Optional diagnostics:
 
@@ -915,7 +919,8 @@ ssh_session=last            ; resume last SSH session; or default
 
 The language value accepts `en`, `english`, `es`, `spanish`, or `espanol`.
 The legacy `default_template`, `default_session`, and `default_window` keys
-are still honored to select the startup profile and window. Configuration
+select the startup profile and window in older configurations. Profiles
+with `tabs=1` use the saved tab order and `focused_window`. Configuration
 keys and values such as `ini`, `sqlite`, `L`, `V`, and `H` are stable format
 identifiers and must not be translated.
 
@@ -953,8 +958,11 @@ of closing its PTY.
 
 ### Profiles
 
-A profile (`[profile.NAME]`) is a named workspace: windows with pane layouts
-whose panes reference window classes. Legacy `[template.*]` sections (INI or
+A profile (`[profile.NAME]`) stores a named workspace. In a saved tab profile,
+`tabs=1` opens all entries in `windows` together, with a separate pane layout
+for each tab. The [example with tabs](docs/TABS.md#example-profile) uses
+two local shells. The example below uses the older profile format, which
+opens one workspace at a time. Legacy `[template.*]` sections (INI or
 SQLite `[storage]`) are still read and flattened into profiles.
 
 ```ini
@@ -966,7 +974,7 @@ windows=servers,logs
 
 [profile.daily.window.servers]
 enabled=1
-layout=V:500;L;L            ; L = one pane; V side by side; H stacked
+layout=V:500;L;L
 focused_pane=0
 panes=prod,mon
 
@@ -977,6 +985,14 @@ class=production
 [profile.daily.window.servers.pane.mon]
 enabled=1
 class=monitor
+
+[profile.daily.window.logs]
+layout=L
+focused_pane=0
+panes=shell
+
+[profile.daily.window.logs.pane.shell]
+title=Logs
 ```
 
 Pane fields (`cmd`, `cwd`, `connect`, `postconnect`, `scrollback`) override
@@ -991,10 +1007,11 @@ behavior.
 
 ### Fallback session
 
-When no profile takes priority, `~/.superterm/session.ini` stores the current
-split tree and pane `cmd`, `cwd`, and class identity. With `autorestore=1`
-(the default), the file is restored at startup. Set `autorestore=0` when a
-default profile must create fresh daily connections.
+With `server=detach`, a local workspace outside a profile can save its
+single split tree, commands, working directories and classes in
+`~/.superterm/session.ini` on exit. With `autorestore=1` (the default),
+SuperTerm reads this file at startup when no profile takes priority.
+Use a [tab profile](docs/TABS.md) to save multiple desktops.
 
 ## Source Layout
 
@@ -1009,12 +1026,12 @@ src/
 ├── st_clipboard.pas Ten-item client clipboard history and OSC 52 helpers.
 ├── st_cli.pas      Bilingual control-command parser and daemon client.
 ├── st_cli_help.pas Structured contextual CLI help and examples.
-├── st_server.pas   Detached session daemon, protocol and enumeration.
+├── st_server.pas   Session daemon, live tabs, protocol and enumeration.
 ├── st_ssh_entry.pas Restricted OpenSSH ForceCommand session adapter.
 ├── st_ssh_server.pas Dedicated sshd configuration and service administration.
-├── st_session.pas  Session serialization and restore.
+├── st_session.pas  Fallback session and split tree serialization.
 ├── st_wclass.pas   Window classes ([class.*], legacy [t-*] reader).
-├── st_profiles.pas Profiles ([profile.*], legacy template flattening).
+├── st_profiles.pas Tab profiles and legacy template flattening.
 ├── st_config.pas   User settings, prefix key, palette, and paths.
 ├── st_templates.pas Legacy INI and SQLite template loading.
 ├── st_kbd.pas      Custom keyboard driver (ESC timeout, CSI/SS3, mouse).

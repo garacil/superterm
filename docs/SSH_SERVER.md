@@ -4,8 +4,8 @@ SuperTerm can publish its interface over TCP by using the system's OpenSSH
 `sshd`. OpenSSH handles encryption, account authentication, the PTY, and
 terminal resizing; the process that it starts afterwards is the same
 SuperTerm client used locally. That client connects to the session daemon
-through its private Unix socket, so there is only one canonical desktop and
-one session protocol.
+through its private Unix socket. Local and SSH viewers share the selected
+tab and the same desktop on each tab.
 
 It does not provide a conventional SSH *shell*: the instance can authenticate
 with a password accepted by the `sshd` PAM policy or with public keys, but it
@@ -602,18 +602,25 @@ creating two daemons.
 The `Sessions` menu can create another session at any time. The dialog asks
 for a name and a starting profile, and includes `<Empty (no profile)>` to
 start with a desktop containing no windows. The `Profiles` menu can first
-create an empty profile or save the current desktop as a profile. Creating or
+create an empty profile or save all the session's tabs as a profile. Creating or
 changing sessions only detaches the client from the previous session; it does
 not destroy the previous daemon. With `ssh_session=last`, detaching and
 reconnecting returns precisely to that new session, not to an earlier fixed
 session.
 
-Detach from the menu, closing the SSH window, or losing the network preserves
+The [tab strip](TABS.md) is shared. Switching tabs over SSH also changes
+the selected tab for local viewers. The SSH routing hint chooses a session.
+The daemon tracks the current tab for everyone. On a fresh session created
+from a profile with `tabs=1`, all saved tabs open and `focused_window`
+chooses the initial tab.
+
+Detaching from the menu, closing the SSH window, or losing the network preserves
 the session. `Exit` is different: it sends an explicit session close; if other
 viewers remain, only that client exits, and if it was the last viewer, it stops
-and removes the session. With zero viewers, a session whose panes have all
-exited may reap itself after its grace period; a deliberately empty desktop
-with zero panes remains available for reattach.
+and removes the session and all its tabs. With zero viewers, a single-tab
+session whose panes have all exited may reap itself after its grace period.
+A deliberately empty desktop or a session with multiple tabs stays available
+for reattach.
 
 The outer OpenSSH terminal is a PTY even when its forwarded `TERM` value is
 `linux` or unknown. SuperTerm identifies a GNU/Linux virtual console with the

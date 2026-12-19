@@ -366,7 +366,10 @@ key does not have one of OpenSSH's standard names.
 The first login creates or attaches to a SuperTerm session owned by the
 authenticated account. Detaching, closing the terminal window, or losing the
 network removes only that viewer; the panes and processes remain alive. The
-next SSH connection receives the live desktop as it was left.
+next connection to that session shows the currently selected tab. Other
+viewers can switch tabs while you are away. Press `Ctrl-Q a` to open a
+new tab and `Ctrl-Q l` to save all tabs as a profile for use after a
+server reboot. See [Tabs inside a session](TABS.md).
 
 Use `Ctrl-Q d` or **Sessions -> Detach** to detach deliberately. Do not use
 **Exit** when the intention is to keep the last-viewer session alive.

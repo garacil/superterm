@@ -226,9 +226,8 @@ their intentional half-block/quadrant foreground-background pairs.
   automatic name (`--session NAME`, else the active profile, else
   `session`), and the whole workspace can be driven from another shell
   with the control CLI (see [`CLI.md`](CLI.md)). `server=detach` restores
-  the classic behaviour where the server only exists after detaching with
-  the prefix + `d`.
-- The bottom row shows the tabs of the current session. Each has its own
+  local startup until you detach or use the tab features described below.
+- The bottom row shows the [tabs of the current session](TABS.md). Each has its own
   desktop, focus, window positions, minimized icons and maximized windows.
   The selected tab is shared across viewers. Use prefix + `s` to change
   sessions. The control CLI operates on the selected tab.
@@ -247,12 +246,13 @@ their intentional half-block/quadrant foreground-background pairs.
   event-reactor thread. `multithread=N` sets the maximum **total** daemon
   threads, including the permanent client/socket reactor; the effective cap
   is also limited by the CPUs available to the process. `multithread=auto`
-  uses that CPU limit automatically. Pane workers are created on demand and
-  removed as panes close, so with `N=8` and two panes the daemon has three
-  threads, not eight. `SUPERTERM_MULTITHREAD=1|auto|N` overrides the file for
+  uses that CPU limit automatically. The selected tab uses pane workers on
+  demand. The main thread handles hidden tabs. With eight available CPUs,
+  `N=8` and two active panes, the daemon uses three threads.
+  `SUPERTERM_MULTITHREAD=1|auto|N` overrides the file for
   one launch, which is useful for deterministic debugging. Existing session
   daemons keep the mode they started with until they are restarted.
-- A session has exactly one daemon-owned desktop and one PTY geometry per
+- The session daemon owns a desktop per tab and one PTY geometry per
   pane. Positions, sizes, minimize, zoom and fullscreen are shared by every
   viewer, as is the focused pane. Input from every viewer remains enabled and
   is processed in arrival order. Attaching a client never changes that state:
@@ -277,8 +277,8 @@ their intentional half-block/quadrant foreground-background pairs.
   draggable part of its title would otherwise remain visible. Zoom and
   fullscreen sizes are derived from the new canonical desktop. Detach performs
   no save/reload; the daemon keeps the live object untouched.
-- Minimized icons occupy stable slots, left to right and in rows from the
-  bottom. Restoring leaves its hole; the next minimization takes the first free
+- Each tab has independent icon slots, filled left to right in rows from
+  the bottom. Only that tab's icons affect its maximized windows. Restoring leaves its hole; the next minimization takes the first free
   slot and never compacts existing icons. Minimizing the focused pane does not
   select another pane: shared focus changes only through an explicit focus
   action.
@@ -333,8 +333,8 @@ their intentional half-block/quadrant foreground-background pairs.
   `default_window` are still read. The startup profile is resolved as
   `default_profile`, then `default_template`, then
   `default_template/default_session` (the name produced by template
-  flattening). `default_window` selects the starting window of the profile
-  by name.
+  flattening). `default_window` selects a legacy profile window by name.
+  With `tabs=1`, the saved `focused_window` takes precedence.
 
 ### Dedicated incoming SSH routing and service
 
@@ -535,9 +535,10 @@ layout, where every pane can reference a window class. Profiles replace the
 old three-level `[template.*]` model (its extra "session" level is gone).
 The model has three section levels:
 
-1. `[profile.NAME]` — the profile header: `name`, `enabled`,
-   `focused_window` (0-based index), and `windows` (comma-separated list of
-   window names).
+1. `[profile.NAME]` contains `name`, `enabled`, `tabs`, `focused_window`
+   (0-based index) and `windows` (comma-separated names in display order).
+   Omitting `tabs` preserves legacy startup. See the [complete tab
+   example](TABS.md#example-profile).
 2. `[profile.NAME.window.W]` — one section per workspace window: `enabled`,
    `layout`, `focused_pane` (0-based index), `deskw`/`deskh` (the canonical
    logical desktop in character cells), and `panes` (comma-separated list of
@@ -636,7 +637,9 @@ simply disconnects the client, instantly and with no dialog:
 
 - Socket: `~/.superterm/sessions/<name>.sock` (directory mode `700`).
 - Metadata sidecar: `~/.superterm/sessions/<name>.ini` with the session
-  name, profile, pane count, server PID, and creation time (mode `600`).
+  name, profile, selected tab's pane count, server PID and creation time
+  (mode `600`). The sidecar describes the live session. Profiles are
+  written to `~/.superterm/superterm.ini`.
 - Creation lock: `~/.superterm/sessions/.create-<name>.lock`, held for as
   long as the session owns that name, so two sessions can never share one.
 
@@ -665,10 +668,11 @@ still recognized and listed as an unnamed session.
 
 ## Fallback session
 
-When no profile takes priority, `~/.superterm/session.ini` stores the
-current split tree and the pane `cmd`, `cwd`, and class identity. With
-`autosave=1` it is written on exit (and on `Ctrl-S`), and with
-`autorestore=1` it is restored at startup.
+For a local workspace outside a profile, `autosave=1` writes a nonempty
+split tree and pane commands, directories and class identities to
+`~/.superterm/session.ini` on exit. With `autorestore=1`, this file is read
+at startup when no profile takes priority. The running server keeps tabs
+in memory. Use `Ctrl-Q l` to save a multi-tab layout to a profile.
 
 ## Legacy compatibility
 
