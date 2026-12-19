@@ -191,6 +191,12 @@ survive a host reboot; profiles and preferences do.
   `~/.superterm/sessions/`; use `Ctrl-Q d`, the `Ctrl-Q s` session picker,
   `superterm --attach` and `superterm --list-sessions` to leave and return.
   `[session] server=detach` restores the classic detach-only flow.
+- **Session tabs** appear on the bottom row when you are attached to a
+  named session. Click a name to switch or `[+]` to create a session.
+  Brackets mark the active session. Switching moves only your viewer.
+  Programs keep running in the previous session, and other viewers stay
+  where they are. On narrow terminals, use the `<` and `>` buttons to
+  reach tabs that don't fit. The session picker shows the full names.
 - Up to 8 clients can attach to one daemon-owned desktop. Pane positions and
   sizes, minimized/maximized/fullscreen state and focus are shared; input is
   delivered in arrival order. Live move/resize outlines are synchronized, and
@@ -738,6 +744,8 @@ Most chords are the ones tmux binds, so the muscle memory transfers.
 | `Ctrl-Q t` | Tile the windows (opening one no longer re-tiles) |
 | `Ctrl-Q r` | Refresh the display |
 | `Ctrl-Q c` | Open a window class in a new pane |
+| `Ctrl-Q a` | Open the new session dialog, like clicking `[+]` |
+| `Ctrl-Q <` / `Ctrl-Q >` | Previous / next session tab in name order, also in fullscreen |
 | `Ctrl-Q s` | Session picker: attach to, rename or close sessions |
 | `Ctrl-Q d` | Detach the live session; reattach with `superterm --attach` |
 | `Sessions` → `Rename session...` | Rename the session you are attached to |

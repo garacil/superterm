@@ -460,6 +460,9 @@ function SessionIsLive(const APath: string): boolean;
 // enumerates live sessions (probes each socket; purges orphans and
 // sidecars; includes the legacy socket as '(sin nombre)')
 function EnumerateSessions(out Infos: TSessionInfoArray): boolean;
+// Passive discovery for the viewer. Never connect to a daemon, change
+// permissions or purge sockets on an idle tick.
+procedure ReadSessionTabs(out Infos: TSessionInfoArray);
 // free name derived from a base: base, base-2, base-3...
 function SuggestSessionName(const ABase: string): string;
 // permanent close of a detached session via its socket (FRAME_CLOSE);
@@ -1645,9 +1648,12 @@ begin
   Result := SessionIsLive(SessionSocketPath);
 end;
 
+const
+  SessionsSubdir = '/sessions';
+
 function SessionsDir: string;
 begin
-  Result := ConfigDir + '/sessions';
+  Result := ConfigDir + SessionsSubdir;
   if not DirectoryExists(Result) then
     ForceDirectories(Result);
   if DirectoryExists(Result) then
@@ -1889,16 +1895,21 @@ begin
   SetLength(AInfos, n);
 end;
 
-function EnumerateSessions(out Infos: TSessionInfoArray): boolean;
+function DiscoverSessions(out Infos: TSessionInfoArray; Passive: boolean): boolean;
 var
   SR: TSearchRec;
   Ini: TIniFile;
   Info: TSessionInfo;
   Probe: TSocketProbe;
-  Dir, MetaPath: string;
+  Dir, MetaPath, Identity: string;
+  St: Stat;
 begin
   Infos := nil;
-  Dir := SessionsDir;
+  St := Default(Stat);
+  if Passive then
+    Dir := OsConfigDir + SessionsSubdir
+  else
+    Dir := SessionsDir;
   if FindFirst(Dir + PathDelim + '*.sock', faAnyFile, SR) = 0 then
   begin
     repeat
@@ -1906,18 +1917,27 @@ begin
       Info.SocketPath := Dir + PathDelim + SR.Name;
       Info.Name := ChangeFileExt(SR.Name, '');
       MetaPath := Dir + PathDelim + Info.Name + '.ini';
-      Probe := ProbeSocket(Info.SocketPath);
-      if Probe <> spLive then
+      if Passive then
       begin
-        // orphan: purge socket and sidecar, but only on a hard refusal
-        // and with a socket that is not recent (a starting daemon is
-        // in the bind->listen window); on timeout never purge; the
-        // sidecar only falls if the socket was really deleted
-        if (Probe = spDead) and (not SocketIsRecent(Info.SocketPath)) then
-          if DeleteFile(Info.SocketPath) and FileExists(MetaPath) then
-            DeleteFile(MetaPath);
-        continue;
+        if (FpLStat(RawByteString(Info.SocketPath), St) <> 0) or
+           (not FpS_ISSOCK(St.st_mode)) or
+           (FpLStat(RawByteString(MetaPath), St) <> 0) or
+           (not FpS_ISREG(St.st_mode)) then
+          continue;
+      end
+      else
+      begin
+        Probe := ProbeSocket(Info.SocketPath);
+        if Probe <> spLive then
+        begin
+          // Purge only on hard refusal outside the bind-to-listen window.
+          if (Probe = spDead) and (not SocketIsRecent(Info.SocketPath)) then
+            if DeleteFile(Info.SocketPath) and FileExists(MetaPath) then
+              DeleteFile(MetaPath);
+          continue;
+        end;
       end;
+      Identity := '';
       if FileExists(MetaPath) then
       begin
         Ini := nil;
@@ -1931,6 +1951,8 @@ begin
             Info.Created := Ini.ReadString('session', 'created', '');
             Info.Id := Ini.ReadString('session', 'id', '');
             Info.ClientChains := Ini.ReadString('session', 'client_chains', '');
+            if Passive then
+              Identity := Ini.ReadString('session', 'pid_identity', '');
           except
             on E: Exception do
               // Discovery metadata is optional. The live socket and its
@@ -1948,13 +1970,20 @@ begin
           Ini.Free;
         end;
       end;
+      // Only show a fully published named session. A stale sidecar or
+      // reused pid must not advertise a dead tab.
+      if Passive and ((Info.Id = '') or (Identity = '') or
+         (Info.Name <> ChangeFileExt(SR.Name, '')) or
+         (SanitizeSessionName(Info.Name) <> Info.Name) or
+         (ProcBirthIdentity(Info.Pid) <> Identity)) then
+        continue;
       SetLength(Infos, Length(Infos) + 1);
       Infos[High(Infos)] := Info;
     until FindNext(SR) <> 0;
     FindClose(SR);
   end;
   // transition: the single socket of a previous version
-  if FileExists(SessionSocketPath) then
+  if (not Passive) and FileExists(SessionSocketPath) then
   begin
     Probe := ProbeSocket(SessionSocketPath);
     if Probe = spLive then
@@ -1970,6 +1999,17 @@ begin
       DeleteFile(SessionSocketPath);
   end;
   Result := Length(Infos) > 0;
+end;
+
+function EnumerateSessions(out Infos: TSessionInfoArray): boolean;
+begin
+  Result := DiscoverSessions(Infos, False);
+end;
+
+procedure ReadSessionTabs(out Infos: TSessionInfoArray);
+begin
+  DiscoverSessions(Infos, True);
+  KeepAllowedSessions(Infos);
 end;
 
 function CloseSessionAt(const APath: string): boolean;

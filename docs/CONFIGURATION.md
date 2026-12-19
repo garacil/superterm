@@ -228,6 +228,12 @@ their intentional half-block/quadrant foreground-background pairs.
   with the control CLI (see [`CLI.md`](CLI.md)). `server=detach` restores
   the classic behaviour where the server only exists after detaching with
   the prefix + `d`.
+- The bottom row lists live named sessions available to this viewer.
+  A local workspace in `server=detach` mode has no tabs until it joins a
+  server. Use prefix + `a` to create a session and preserve that workspace.
+  Prefix + `<` and prefix + `>` cycle through sessions, wrapping at either
+  end. The shortcuts follow your configured prefix. The tab strip shares
+  the status row, so switching tabs leaves the desktop dimensions intact.
 - `multithread=1` (default) keeps the session daemon on its original single
   event-reactor thread. `multithread=N` sets the maximum **total** daemon
   threads, including the permanent client/socket reactor; the effective cap

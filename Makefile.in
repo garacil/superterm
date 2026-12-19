@@ -74,7 +74,7 @@ TESTS := drive_test.py large_screen_test.py mouse_backend_test.py mouse_test.py 
   window_test.py cursor_test.py wclass_test.py profile_test.py \
   profile_command_interrupt_test.py \
   profile_default_test.py profile_shell_fallback_test.py \
-  profile_switch_transition_test.py multisession_test.py \
+  profile_switch_transition_test.py multisession_test.py session_tabs_test.py \
   prefix_test.py title_test.py \
   detach_test.py control_test.py cli_test.py cli_help_test.py control_wm_test.py \
   nonblocking_server_test.py attach_progress_budget_test.py \

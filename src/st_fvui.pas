@@ -81,6 +81,10 @@ const
   cmSessionPick   = 2551;   // picker/manager of detached sessions
   cmSessionNew    = 2552;   // create another named session from a profile
   cmSessionRename = 2553;   // rename the session this client is in
+  cmSessionPrev   = 2554;
+  cmSessionNext   = 2555;
+  TabArrowWidth = 3;
+  NewTabLabel = '[+]';
   cmSessionWizard = 2560;
   cmShowMaxPanes  = 2561;   // deferred daemon rejection dialog
   cmHelp        = 2600;
@@ -268,7 +272,12 @@ type
 
   PGeometryStatusLine = ^TGeometryStatusLine;
   TGeometryStatusLine = object(TStatusLine)
+    TabStart, TabEnd, TabWidth, FirstTab, TabCount: integer;
+    TabOverflow: boolean;
+    function ShortcutEnd(Available: integer): integer;
+    procedure DrawTabs(App: PSuperApp);
     procedure Draw; virtual;
+    procedure HandleEvent(var Event: TEvent); virtual;
   end;
 
   TSuperApp = object(TApplication)
@@ -301,6 +310,9 @@ type
     RemoteMode: boolean;
     RemoteLost: boolean;
     CurrentSessionName: string;
+    SessionTabs: TSessionInfoArray;
+    ActiveTab: integer;
+    NextTabRefresh: QWord;
     DetachRequested: boolean;
     PrefixPending: boolean;
     Remote: TSessionClient;
@@ -603,6 +615,11 @@ type
     function PickSessionSocketUI(AForAttach: boolean): string;
     function PromptAttachOnStart: boolean;
     procedure DoSessionPick;
+    procedure SwitchSession(Path: string);
+    procedure RefreshSessionTabs;
+    procedure SelectSessionTab(AIndex: integer);
+    procedure CycleSessionTab(Delta: integer);
+    function HandleSessionTabClick(const Event: TEvent): boolean;
     procedure DoRenameSession;
     function DoNewSession(APreserveCurrent: boolean = True): boolean;
     function DetachRemoteForSwitch: boolean;
@@ -625,7 +642,7 @@ type
 implementation
 
 uses
-  st_kbd, st_ssh_entry;
+  Math, st_kbd, st_ssh_entry;
 
 { There was a KEY_ALT label constant here, used to print "Alt-X" and friends
   beside the menu items that bound those keys. Superterm no longer binds any
@@ -2681,25 +2698,94 @@ begin
   WriteLine(0, 0, W, 1, B);
 end;
 
-// The visible status shortcuts are the fixed left boundary of the client
-// activity overlay. Keeping that arithmetic in one helper makes language and
-// prefix changes update the boundary together with InitStatusLine.
-function StatusQuickItemsEnd(const Cfg: TConfig): integer;
-  function ItemWidth(const S: string): integer;
-  begin
-    Result := CStrLen(' ' + S + ' ');
-  end;
+// Use the very same labels and padding as Free Vision's DrawSelect.
+function TGeometryStatusLine.ShortcutEnd(Available: integer): integer;
 var
-  Prefix: string;
+  Item: PStatusItem;
+  W: integer;
 begin
-  Prefix := PrefixKeyLabel(Cfg.PrefixKey);
-  Result := ItemWidth(UiText('~F2~ Split', '~F2~ Dividir')) +
-    ItemWidth(UiText('~F6~ Pane', '~F6~ Panel')) +
-    ItemWidth(UiText('~F8~ Window', '~F8~ Ventana')) +
-    ItemWidth(UiText('~' + Prefix + ' f~ Full screen',
-      '~' + Prefix + ' f~ Pantalla')) +
-    ItemWidth(UiText('~' + Prefix + ' d~ Detach',
-      '~' + Prefix + ' d~ Separar'));
+  Result := 0;
+  Item := Items;
+  while Item <> nil do
+  begin
+    W := CStrLen(' ' + Item^.Text^ + ' ');
+    if Result + W > Available then Break;
+    Inc(Result, W);
+    Item := Item^.Next;
+  end;
+end;
+
+// Keep the existing desktop and PTY geometry. Use the right end of the
+// status row, retiring whole shortcuts from the right only when necessary.
+// Store the painted bounds so a click always refers to the displayed tab.
+procedure TGeometryStatusLine.DrawTabs(App: PSuperApp);
+var
+  B: TDrawBuffer;
+  N, I, X, Available, Wanted, NameWidth: integer;
+  Normal, Selected, Accent: byte;
+  S: string;
+begin
+  TabEnd := Size.X;
+  if App^.MemberNoticeActive and (App^.MemberStatusOverlay <> nil) and
+     App^.MemberStatusOverlay^.GetState(sfVisible) then
+    TabEnd := Min(TabEnd, App^.MemberStatusOverlay^.Origin.X);
+  N := Length(App^.SessionTabs);
+  if (not App^.RemoteMode) or (App^.ActiveTab < 0) or
+     (App^.ActiveTab >= N) or (TabEnd < 14) then
+    Exit;
+  TabWidth := 0;
+  for I := 0 to N - 1 do
+    TabWidth := Max(TabWidth, Length(App^.SessionTabs[I].Name) + 2);
+  TabWidth := Min(TabWidth, 22);
+  Wanted := Min(44, TabWidth * N + Length(NewTabLabel));
+  TabStart := ShortcutEnd(TabEnd - Wanted);
+  Available := TabEnd - TabStart - Length(NewTabLabel);
+  TabOverflow := Available < N * Min(TabWidth, 10);
+  if TabOverflow then
+    Dec(Available, 2 * TabArrowWidth);
+  TabCount := Min(N, Max(1, Available div Min(TabWidth, 10)));
+  TabWidth := Min(TabWidth, Available div TabCount);
+  FirstTab := Max(0, Min(App^.ActiveTab - TabCount div 2, N - TabCount));
+  Normal := byte(GetColor($0301));
+  Selected := byte(GetColor($0604));
+  Accent := byte(GetColor($0303));
+  B := Default(TDrawBuffer);
+  MoveChar(B, ' ', Normal, TabEnd - TabStart);
+  X := Available - TabCount * TabWidth;
+  if TabOverflow then
+  begin
+    MoveStr(B[X], ' < ', Accent);
+    Inc(X, TabArrowWidth);
+  end;
+  NameWidth := TabWidth - 2;
+  for I := FirstTab to FirstTab + TabCount - 1 do
+  begin
+    S := App^.SessionTabs[I].Name;
+    if Length(S) > NameWidth then
+      S := Copy(S, 1, NameWidth - 2) + '~' + S[Length(S)];
+    if I = App^.ActiveTab then
+      MoveStr(B[X], '[' + S + ']', Selected)
+    else
+      MoveStr(B[X], ' ' + S + ' ', Normal);
+    Inc(X, TabWidth);
+  end;
+  if TabOverflow then
+  begin
+    MoveStr(B[X], ' > ', Accent);
+    Inc(X, TabArrowWidth);
+  end;
+  MoveStr(B[X], NewTabLabel, Accent);
+  WriteLine(TabStart, 0, TabEnd - TabStart, 1, B);
+end;
+
+procedure TGeometryStatusLine.HandleEvent(var Event: TEvent);
+var
+  Click: boolean;
+begin
+  Click := Event.What = evMouseDown;
+  inherited HandleEvent(Event);
+  // Free Vision's private DrawSelect restores just the stock shortcuts.
+  if Click then DrawView;
 end;
 
 procedure TGeometryStatusLine.Draw;
@@ -2709,10 +2795,13 @@ var
   S: string;
   X, L: integer;
 begin
+  TabCount := 0;
   inherited Draw;
   App := PSuperApp(Application);
   if App = nil then
     Exit;
+  if not App^.GeometryStatusActive then
+    DrawTabs(App);
   S := '';
   if App^.GeometryStatusActive then
   begin
@@ -2843,7 +2932,9 @@ begin
     if GeometryLen > Size.X then
       GeometryLen := Size.X;
   end;
-  StatusStart := StatusQuickItemsEnd(Cfg);
+  StatusStart := Size.X;
+  if StatusLine <> nil then
+    StatusStart := PGeometryStatusLine(StatusLine)^.ShortcutEnd(MaxViewWidth);
   StatusRight := Size.X - GeometryLen;
   StatusW := StatusRight - StatusStart;
   ShowStatus := MemberNoticeActive and (not PassthroughActive) and
@@ -6055,6 +6146,7 @@ begin
     FocusPane(Lay.Focused);
   RebuildMenu;
   CurrentSessionSocket := APath;
+  RefreshSessionTabs;
   RemoteLayoutHash := ComputeLayoutHash;
   RemoteHostSizeArmed := True;
   RemoteMembershipReady := True;
@@ -6167,6 +6259,7 @@ begin
     Lay.Focused := Snapshot.Focused;
     CurrentSessionName := Snapshot.Name;
     CurrentSessionSocket := APath;
+    RefreshSessionTabs;
     // AttachRemoteSession rebuilds the menu once it knows the session; this
     // path never did, so the rows that only exist for a named session -- the
     // "Session:" line, and now Rename session -- were missing for everyone
@@ -6528,62 +6621,173 @@ begin
     // The socket moved with the name; keep the path this client talks through
     // in step or the next control request goes to a file that is gone.
     CurrentSessionSocket := SessionSocketPathFor(Settled);
+    RefreshSessionTabs;
   end;
   RebuildMenu;
+end;
+
+procedure TSuperApp.RefreshSessionTabs;
+var
+  Fresh: TSessionInfoArray;
+  I, J, Selected: integer;
+  Item: TSessionInfo;
+  Changed: boolean;
+begin
+  NextTabRefresh := GetTickCount64 + 1000;
+  if not RemoteMode then Exit;
+  ReadSessionTabs(Fresh);
+  // Directory traversal order is unstable across creation and rename.
+  // Keep the ordering case-sensitive, like --attach.
+  for I := 1 to High(Fresh) do
+  begin
+    Item := Fresh[I];
+    J := I;
+    while (J > 0) and (Fresh[J - 1].Name > Item.Name) do
+    begin
+      Fresh[J] := Fresh[J - 1];
+      Dec(J);
+    end;
+    Fresh[J] := Item;
+  end;
+  Selected := -1;
+  Changed := Length(SessionTabs) <> Length(Fresh);
+  for I := 0 to High(Fresh) do
+  begin
+    if Fresh[I].SocketPath = CurrentSessionSocket then
+      Selected := I;
+    if not Changed then
+      Changed := (SessionTabs[I].SocketPath <> Fresh[I].SocketPath) or
+        (SessionTabs[I].Id <> Fresh[I].Id);
+  end;
+  if not Changed and (Selected = ActiveTab) then Exit;
+  SessionTabs := Fresh;
+  ActiveTab := Selected;
+  if StatusLine <> nil then StatusLine^.DrawView;
+end;
+
+procedure TSuperApp.SelectSessionTab(AIndex: integer);
+var
+  Target: TSessionInfo;
+  I: integer;
+begin
+  if (not RemoteMode) or (AIndex < 0) or (AIndex > High(SessionTabs)) or
+     (AIndex = ActiveTab) then Exit;
+  Target := SessionTabs[AIndex];
+  // A click can race a rename, name reuse or a change to the nesting
+  // chain. Recheck the identity and eligibility before detaching.
+  RefreshSessionTabs;
+  if ActiveTab < 0 then Exit;
+  for I := 0 to High(SessionTabs) do
+    if (SessionTabs[I].Id = Target.Id) and
+       (SessionTabs[I].SocketPath = Target.SocketPath) then
+    begin
+      SwitchSession(Target.SocketPath);
+      Exit;
+    end;
+end;
+
+procedure TSuperApp.CycleSessionTab(Delta: integer);
+var
+  N: integer;
+begin
+  // Fullscreen suspends the status row's periodic refresh.
+  RefreshSessionTabs;
+  N := Length(SessionTabs);
+  if (N > 1) and (ActiveTab >= 0) then
+    SwitchSession(SessionTabs[(ActiveTab + N + Delta) mod N].SocketPath);
+end;
+
+function TSuperApp.HandleSessionTabClick(const Event: TEvent): boolean;
+var
+  Bar: PGeometryStatusLine;
+  X, LeftEdge, RightEdge: integer;
+begin
+  Result := False;
+  Bar := PGeometryStatusLine(StatusLine);
+  if (Bar = nil) or (Bar^.TabCount = 0) or (not RemoteMode) or
+     (not Bar^.MouseInView(Event.Where)) then Exit;
+  X := Event.Where.X - Bar^.Origin.X;
+  if X < Bar^.TabStart then Exit;
+  // Blank space here also covers the shortcuts omitted on narrow hosts.
+  Result := True;
+  if (Event.Buttons and 1) = 0 then Exit;
+  PrefixPending := False;
+  if X >= Bar^.TabEnd then Exit;
+  RightEdge := Bar^.TabEnd - Length(NewTabLabel);
+  if X >= RightEdge then
+  begin
+    Message(@Self, evCommand, cmSessionNew, nil);
+    Exit;
+  end;
+  if Bar^.TabOverflow then Dec(RightEdge, TabArrowWidth);
+  LeftEdge := RightEdge - Bar^.TabCount * Bar^.TabWidth;
+  if X >= RightEdge then
+    CycleSessionTab(1)
+  else if X >= LeftEdge then
+    SelectSessionTab(Bar^.FirstTab + (X - LeftEdge) div Bar^.TabWidth)
+  else if Bar^.TabOverflow and (X >= LeftEdge - TabArrowWidth) then
+    CycleSessionTab(-1);
 end;
 
 procedure TSuperApp.DoSessionPick;
 var
   Act: TSessionPickAction;
-  Path, OldPath: string;
-  SavedSuppress: boolean;
+  Path: string;
 begin
   Path := '';
   Act := RunSessionPicker(False, Path);
-  if (Act <> spAttach) or (Path = '') then
-    Exit;
-  if RemoteMode then
+  if (Act = spAttach) and (Path <> '') then
+    SwitchSession(Path);
+end;
+
+// The picker and the tab strip share a single detach/attach transaction.
+// Path is passed by value because a successful attach replaces SessionTabs.
+procedure TSuperApp.SwitchSession(Path: string);
+var
+  OldPath, Failure: string;
+  SavedSuppress: boolean;
+begin
+  if not RemoteMode then
   begin
-    if Path = CurrentSessionSocket then
-      Exit;
-    OldPath := CurrentSessionSocket;
-    SavedSuppress := SuppressFlush;
-    SuppressFlush := True;
-    try
-      if not DetachRemoteForSwitch then
-      begin
-        MessageBox(UiText('The current session could not be detached.',
-          'No se pudo separar la sesion actual.'), nil,
-          mfError or mfOKButton);
-        Exit;
-      end;
-      BuildEmptyWorkspace(-1);
-      if AttachRemoteSession(Path) then
-        Exit;
-      BuildEmptyWorkspace(-1);
-      if (OldPath <> '') and AttachRemoteSession(OldPath) then
-        MessageBox(UiText(
-          'The selected session could not be opened; the previous session was restored.',
-          'No se pudo abrir la sesion elegida; se restauro la sesion anterior.'),
-          nil, mfError or mfOKButton)
-      else
-        MessageBox(UiText(
-          'The selected session failed and the previous session could not be restored.',
-          'Fallo la sesion elegida y no se pudo restaurar la anterior.'),
-          nil, mfError or mfOKButton);
-    finally
-      SuppressFlush := SavedSuppress;
-      RepaintChanges;
-    end;
-    Exit;
-  end;
-  if Act = spAttach then
     MessageBox(UiText(
       'Detach first (' + PrefixKeyLabel(Cfg.PrefixKey) +
       ' d) and run superterm --attach to connect.',
       'Separa primero (' + PrefixKeyLabel(Cfg.PrefixKey) +
       ' d) y usa superterm --attach para conectar.'),
       nil, mfInformation or mfOKButton);
+    Exit;
+  end;
+  if Path = CurrentSessionSocket then Exit;
+  OldPath := CurrentSessionSocket;
+  SavedSuppress := SuppressFlush;
+  SuppressFlush := True;
+  try
+    if PassthroughActive then ExitPassthrough;
+    if CopyMode then EndCopyMode(False);
+    PrefixPending := False;
+    if not DetachRemoteForSwitch then
+      Failure := UiText('The current session could not be detached.',
+        'No se pudo separar la sesion actual.')
+    else
+    begin
+      BuildEmptyWorkspace(-1);
+      if AttachRemoteSession(Path) then Exit;
+      BuildEmptyWorkspace(-1);
+      if (OldPath <> '') and AttachRemoteSession(OldPath) then
+        Failure := UiText(
+          'The selected session could not be opened. The previous session was restored.',
+          'No se pudo abrir la sesion elegida. Se restauro la sesion anterior.')
+      else
+        Failure := UiText(
+          'The selected session failed and the previous session could not be restored.',
+          'Fallo la sesion elegida y no se pudo restaurar la anterior.');
+    end;
+  finally
+    SuppressFlush := SavedSuppress;
+    RepaintChanges;
+  end;
+  // A modal error must be visible while it waits for acknowledgement.
+  MessageBox(Failure, nil, mfError or mfOKButton);
 end;
 
 function TSuperApp.DoNewSession(APreserveCurrent: boolean): boolean;
@@ -7555,7 +7759,9 @@ begin
   Lines[10] := UiText(
     'Program  m menu   ? this help   x exit superterm',
     'Programa m menu   ? esta ayuda  x salir de superterm');
-  Lines[11] := '';
+  Lines[11] := UiText(
+    'Tabs     < previous session    > next session    a new session',
+    'Pesta'#164'as < sesion anterior     > sesion siguiente   a nueva sesion');
   Lines[12] := UiText(
     K + ' twice sends one literal ' + K + ' to the pane.',
     K + ' dos veces manda un ' + K + ' literal al panel.');
@@ -8978,7 +9184,10 @@ begin
   // UTF-8 clients attached to the same canonical session may still use raw.
   want := HostUtf8Output and
     (f >= 0) and (f < MAX_PANES) and (Win[f] <> nil) and
+    // Desktop.ExecView leaves the desktop selected while a modal dialog
+    // (for example New session) owns the terminal.
     Win[f]^.Zoomed and Win[f]^.FullScreen and (Current = PView(Desktop)) and
+    (TopView = PView(@Self)) and
     (((not RemoteMode) and (ScreenWidth = DeskW) and
       (ScreenHeight = DeskH + 2) and (Scr[f] <> nil) and
       (Scr[f].Width = ScreenWidth) and (Scr[f].Height = ScreenHeight)) or
@@ -10037,6 +10246,11 @@ begin
     ClearEvent(Event);
     Exit;
   end;
+  if (Event.What = evMouseDown) and HandleSessionTabClick(Event) then
+  begin
+    ClearEvent(Event);
+    Exit;
+  end;
   // Fullscreen used to be visible in TWO steps: the window first maximized inside the
   // IDE (one painted frame, menu and status still there) and only on the next
   // Idle tick did passthrough take the screen -- which reads as a little
@@ -10274,6 +10488,9 @@ begin
         '?': PrefixCmd := cmHelp;
         'd': PrefixCmd := cmDetach;
         's': PrefixCmd := cmSessionPick;
+        '<': PrefixCmd := cmSessionPrev;
+        '>': PrefixCmd := cmSessionNext;
+        'a': PrefixCmd := cmSessionNew;
         'c': PrefixCmd := cmClassPick;
         // Exit is x, not q: the prefix is Ctrl-Q, so prefix-then-q is one
         // stutter away from quitting, and q is a key people press constantly
@@ -10582,7 +10799,14 @@ begin
           end;
         end;
       cmSessionWizard: RunSessionWizard;
-      cmSessionNew: DoNewSession;
+      cmSessionNew:
+        begin
+          if PassthroughActive then ExitPassthrough;
+          if CopyMode then EndCopyMode(False);
+          DoNewSession;
+        end;
+      cmSessionPrev: CycleSessionTab(-1);
+      cmSessionNext: CycleSessionTab(1);
       cmDetach: RequestDetach;
       cmSessionPick: DoSessionPick;
       cmSessionRename: DoRenameSession;
@@ -11036,6 +11260,7 @@ begin
             CurrentSessionSocket :=
               SessionSocketPathFor(CurrentSessionName);
             RememberSshEntrySession(CurrentSessionName);
+            RefreshSessionTabs;
             RebuildMenu;
           end;
         sekFocusEv:
@@ -11115,6 +11340,9 @@ begin
       end;
     end;
     UpdateMemberNotices(GetTickCount64);
+    if RemoteMode and (not PassthroughActive) and
+       (GetTickCount64 >= NextTabRefresh) then
+      RefreshSessionTabs;
     if RemoteMode and RemoteZoomPending and
        (Tick - RemoteZoomSentTick >= 2500) then
     begin
@@ -11909,8 +12137,18 @@ begin
   SessItems := NewItem(UiText('Quick session ~w~izard...',
     '~A~sistente de sesion rapida...'), '', kbNoKey, cmSessionWizard,
     hcNoContext, SessItems);
-  SessItems := NewItem(UiText('~N~ew session...', '~N~ueva sesion...'), '',
+  SessItems := NewItem(UiText('~N~ew session...', '~N~ueva sesion...'),
+    PrefixKeyLabel(Cfg.PrefixKey) + ' a',
     kbNoKey, cmSessionNew, hcNoContext, SessItems);
+  if RemoteMode then
+  begin
+    SessItems := NewItem(UiText('Next tab', 'Pesta'#164'a siguiente'),
+      PrefixKeyLabel(Cfg.PrefixKey) + ' >', kbNoKey, cmSessionNext,
+      hcNoContext, SessItems);
+    SessItems := NewItem(UiText('Previous tab', 'Pesta'#164'a anterior'),
+      PrefixKeyLabel(Cfg.PrefixKey) + ' <', kbNoKey, cmSessionPrev,
+      hcNoContext, SessItems);
+  end;
   SessItems := NewLine(SessItems);
   // Renaming the session you are in. The picker renames any other one; this
   // row is for the common case of realising halfway through what this session
@@ -12031,17 +12269,16 @@ begin
   // commands stay so the entries remain clickable; the keyboard route to all
   // of them is the prefix, and the label is where the user reads which chord.
   //
-  // Four entries, in the order a newcomer needs them: the menu (which has no
-  // other key now), splitting, moving between panes, and leaving safely.
-  // Deliberately sized to fit 80 columns in both languages.
-  Items := NewStatusKey(UiText(
-    '~' + PrefixKeyLabel(Cfg.PrefixKey) + ' d~ Detach',
-    '~' + PrefixKeyLabel(Cfg.PrefixKey) + ' d~ Separar'),
-    kbNoKey, cmDetach, Items);
+  // Keep the safe detach action ahead of pane cycling when the tab strip
+  // needs enough room to hide the last shortcut.
   Items := NewStatusKey(UiText(
     '~' + PrefixKeyLabel(Cfg.PrefixKey) + ' o~ Pane',
     '~' + PrefixKeyLabel(Cfg.PrefixKey) + ' o~ Panel'),
     kbNoKey, cmPaneNext, Items);
+  Items := NewStatusKey(UiText(
+    '~' + PrefixKeyLabel(Cfg.PrefixKey) + ' d~ Detach',
+    '~' + PrefixKeyLabel(Cfg.PrefixKey) + ' d~ Separar'),
+    kbNoKey, cmDetach, Items);
   Items := NewStatusKey(UiText(
     '~' + PrefixKeyLabel(Cfg.PrefixKey) + ' v~ Split',
     '~' + PrefixKeyLabel(Cfg.PrefixKey) + ' v~ Dividir'),

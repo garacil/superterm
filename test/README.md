@@ -73,6 +73,7 @@ enforces the mapping and the required coverage areas.
 | multiclient_minimize_test.py | UI, sessions | Minimized panes keep stable shared icon slots and focus in every viewer. |
 | multiclient_test.py | sessions, protocol | Versioned attach, legacy exclusion, broadcast, geometry, laggard eviction, and shutdown remain compatible. |
 | multisession_test.py | sessions, CLI | Named sessions, picker, attach, and listing retain their public behavior. |
+| session_tabs_test.py | sessions, UI, input | Tabs follow live session names and the nesting guard. Mouse and prefix navigation preserve the other sessions and their running shells, including on narrow terminals. |
 | multithread_server_test.py | lifecycle, protocol | Dynamic pane reactors preserve configuration, ordering, scaling, and teardown. |
 | nesting_test.py | sessions, input | A nested SuperTerm remains usable without corrupting either terminal layer. |
 | new_session_profile_test.py | sessions, configuration | New-session profile/empty selection preserves the existing daemon and selected source. |
