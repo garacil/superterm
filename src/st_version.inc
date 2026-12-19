@@ -1,1 +1,1 @@
-const SUPERTERM_VERSION = '5.2.15';
+const SUPERTERM_VERSION = '5.2.16';

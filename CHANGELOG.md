@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.2.16 - 2026-12
 
 ### Tabs within each session
 
