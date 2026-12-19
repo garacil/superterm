@@ -19,7 +19,7 @@ uses
   ctypes;
 
 type
-  TPollSource = (psListener, psPending, psClient, psPane, psWorker);
+  TPollSource = (psListener, psPending, psClient, psPane, psBackground, psWorker);
 
   TPollReady = record
     Source: TPollSource;

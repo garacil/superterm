@@ -34,7 +34,7 @@ type
     BX, BY, BW, BH: integer;
     Minimized: boolean;
     IconSlot: integer;       // stable minimized slot; -1 otherwise
-    Zoomed: boolean;
+    Zoomed, FullScreen: boolean;
   end;
   TProfilePaneArray = array of TProfilePaneSpec;
 
@@ -52,6 +52,7 @@ type
     Name: string;
     Enabled: boolean;
     Origin: TWClassOrigin;  // user = editable/persistable
+    Tabs: boolean;          // restore all desktops together
     FocusedWindow: integer;
     Windows: TProfileWindowArray;
   end;
@@ -101,6 +102,10 @@ function ValidProfileName(const AName: string): boolean;
 // searches by name (case-insensitive); -1 if not found
 function FindProfileByName(const A: TProfileArray; const AName: string): integer;
 
+// Use the same profile format for the daemon snapshot and the user file.
+procedure WriteProfileSnapshot(Stream: TStream; const P: TProfileSpec);
+function ReadProfileSnapshot(Stream: TStream; out P: TProfileSpec): boolean;
+
 implementation
 
 function ValidProfileName(const AName: string): boolean;
@@ -140,7 +145,7 @@ begin
     (A.BX = B.BX) and (A.BY = B.BY) and
     (A.BW = B.BW) and (A.BH = B.BH) and
     (A.Minimized = B.Minimized) and (A.IconSlot = B.IconSlot) and
-    (A.Zoomed = B.Zoomed);
+    (A.Zoomed = B.Zoomed) and (A.FullScreen = B.FullScreen);
 end;
 
 function SameStoredProfileWindow(const A, B: TProfileWindowSpec): boolean;
@@ -169,6 +174,7 @@ var
 begin
   Result := (A.Name = B.Name) and
     (A.Enabled = B.Enabled) and
+    (A.Tabs = B.Tabs) and
     (A.FocusedWindow = B.FocusedWindow) and
     (Length(A.Windows) = Length(B.Windows));
   if not Result then
@@ -223,10 +229,9 @@ begin
     (Pos('.', Copy(Sec, Length('profile.') + 1, MaxInt)) = 0);
 end;
 
-procedure LoadProfilesFromFile(const FileName: string; AOrigin: TWClassOrigin;
+procedure ReadProfiles(Ini: TIniFile; AOrigin: TWClassOrigin;
   var Profiles: TProfileArray);
 var
-  Ini: TIniFile;
   Sections, WinNames, PaneNames: TStringList;
   s, w, p: integer;
   Sec, WSec, PSec, PName: string;
@@ -234,9 +239,6 @@ var
   WSpec: TProfileWindowSpec;
   PSpec: TProfilePaneSpec;
 begin
-  if not FileExists(FileName) then
-    Exit;
-  Ini := TIniFile.Create(FileName);
   Sections := TStringList.Create;
   WinNames := TStringList.Create;
   PaneNames := TStringList.Create;
@@ -257,6 +259,7 @@ begin
       if FindProfileByName(Profiles, Prof.Name) >= 0 then
         continue;
       Prof.Enabled := ParseBoolStr(Ini.ReadString(Sec, 'enabled', '1'), True);
+      Prof.Tabs := Ini.ReadInteger(Sec, 'tabs', 0) = 1;
       Prof.FocusedWindow := Ini.ReadInteger(Sec, 'focused_window', 0);
       SplitNames(Ini.ReadString(Sec, 'windows', ''), WinNames);
       for w := 0 to WinNames.Count - 1 do
@@ -310,6 +313,8 @@ begin
              (PSpec.IconSlot >= MAX_PANES) then
             PSpec.IconSlot := -1;
           PSpec.Zoomed := Ini.ReadInteger(PSec, 'zoom', 0) <> 0;
+          PSpec.FullScreen := PSpec.Zoomed and
+            (Ini.ReadInteger(PSec, 'fullscreen', 0) <> 0);
           SetLength(WSpec.Panes, Length(WSpec.Panes) + 1);
           WSpec.Panes[High(WSpec.Panes)] := PSpec;
         end;
@@ -323,6 +328,19 @@ begin
     PaneNames.Free;
     WinNames.Free;
     Sections.Free;
+  end;
+end;
+
+procedure LoadProfilesFromFile(const FileName: string; AOrigin: TWClassOrigin;
+  var Profiles: TProfileArray);
+var
+  Ini: TIniFile;
+begin
+  if not FileExists(FileName) then Exit;
+  Ini := TIniFile.Create(FileName);
+  try
+    ReadProfiles(Ini, AOrigin, Profiles);
+  finally
     Ini.Free;
   end;
 end;
@@ -412,29 +430,14 @@ begin
   Result := Length(Profiles) > 0;
 end;
 
-procedure SaveProfilesUnlocked(const FileName: string;
-  const AProfiles: TProfileArray; const DefaultOld, DefaultNew: string;
-  ClearDefaultWindow: boolean);
+procedure WriteProfiles(Ini: TIniFile; const AProfiles: array of TProfileSpec);
 var
-  Ini: TIniFile;
-  SL, Names: TStringList;
+  Names: TStringList;
   i, w, p: integer;
-  Sec, WSec, PSec, TempName, CurrentDefault: string;
+  Sec, WSec, PSec: string;
 begin
-  TempName := BeginConfigRewriteLocked(FileName, 'profiles');
+  Names := TStringList.Create;
   try
-    Ini := TIniFile.Create(TempName);
-    SL := TStringList.Create;
-    Names := TStringList.Create;
-    try
-    Ini.CacheUpdates := True;
-    // delete what is ours: [profile.*] (all subsections) and the
-    // legacy [template.*] (absorbed at the first save)
-    Ini.ReadSections(SL);
-    for i := 0 to SL.Count - 1 do
-      if (LowerCase(Copy(SL[i], 1, Length('profile.'))) = 'profile.') or
-         (LowerCase(Copy(SL[i], 1, Length('template.'))) = 'template.') then
-        Ini.EraseSection(SL[i]);
     for i := 0 to High(AProfiles) do
     begin
       if AProfiles[i].Origin <> coUser then
@@ -445,6 +448,8 @@ begin
       Sec := 'profile.' + AProfiles[i].Name;
       Ini.WriteString(Sec, 'name', AProfiles[i].Name);
       Ini.WriteInteger(Sec, 'enabled', Ord(AProfiles[i].Enabled));
+      if AProfiles[i].Tabs then
+        Ini.WriteInteger(Sec, 'tabs', 1);
       Ini.WriteInteger(Sec, 'focused_window', AProfiles[i].FocusedWindow);
       Names.Clear;
       for w := 0 to High(AProfiles[i].Windows) do
@@ -512,9 +517,69 @@ begin
           end;
           if AProfiles[i].Windows[w].Panes[p].Zoomed then
             Ini.WriteInteger(PSec, 'zoom', 1);
+          if AProfiles[i].Windows[w].Panes[p].FullScreen then
+            Ini.WriteInteger(PSec, 'fullscreen', 1);
         end;
       end;
     end;
+  finally
+    Names.Free;
+  end;
+end;
+
+procedure WriteProfileSnapshot(Stream: TStream; const P: TProfileSpec);
+var
+  Ini: TIniFile;
+begin
+  Ini := TIniFile.Create(Stream);
+  try
+    Ini.CacheUpdates := True;
+    WriteProfiles(Ini, [P]);
+    Ini.UpdateFile;
+  finally
+    Ini.Free;
+  end;
+end;
+
+function ReadProfileSnapshot(Stream: TStream; out P: TProfileSpec): boolean;
+var
+  Profiles: TProfileArray;
+  Ini: TIniFile;
+begin
+  Profiles := nil;
+  Ini := TIniFile.Create(Stream);
+  try
+    ReadProfiles(Ini, coUser, Profiles);
+    Result := (Length(Profiles) = 1) and Profiles[0].Tabs;
+    if Result then P := Profiles[0];
+  finally
+    Ini.Free;
+  end;
+end;
+
+procedure SaveProfilesUnlocked(const FileName: string;
+  const AProfiles: TProfileArray; const DefaultOld, DefaultNew: string;
+  ClearDefaultWindow: boolean);
+var
+  Ini: TIniFile;
+  SL: TStringList;
+  i: integer;
+  TempName, CurrentDefault: string;
+begin
+  TempName := BeginConfigRewriteLocked(FileName, 'profiles');
+  try
+    Ini := TIniFile.Create(TempName);
+    SL := TStringList.Create;
+    try
+      Ini.CacheUpdates := True;
+      // delete what is ours: [profile.*] (all subsections) and the
+      // legacy [template.*] (absorbed at the first save)
+      Ini.ReadSections(SL);
+      for i := 0 to SL.Count - 1 do
+        if (LowerCase(Copy(SL[i], 1, Length('profile.'))) = 'profile.') or
+           (LowerCase(Copy(SL[i], 1, Length('template.'))) = 'template.') then
+          Ini.EraseSection(SL[i]);
+      WriteProfiles(Ini, AProfiles);
       if DefaultOld <> '' then
       begin
         CurrentDefault := Ini.ReadString('session', 'default_profile', '');
@@ -527,7 +592,6 @@ begin
       end;
       Ini.UpdateFile;
     finally
-      Names.Free;
       SL.Free;
       Ini.Free;
     end;

@@ -97,10 +97,69 @@ function WizardCommand(const AConnect, APostConnect: string): string;
 function CommandWithInteractiveShell(const Command, AShell: string;
   LoginShell: boolean): string;
 
+function ArgsAsShell(const Args: array of string): string;
+function IsPlainShell(const Args: array of string; const ACmd: string): boolean;
+
 implementation
 
 uses
   base64;
+
+// quote only when needed: INI values that start with a quote lose
+// their outer quotes when read back (TIniFile trims them)
+function NeedsShellQuote(const S: string): boolean;
+var
+  i: integer;
+begin
+  Result := S = '';
+  for i := 1 to Length(S) do
+    if not (S[i] in ['A'..'Z', 'a'..'z', '0'..'9', '_', '.', '/', ':', '=',
+      '@', '%', '^', ',', '+', '-']) then
+      Exit(True);
+end;
+
+function ArgsAsShell(const Args: array of string): string;
+var
+  i: integer;
+begin
+  Result := '';
+  for i := 0 to High(Args) do
+  begin
+    if i > 0 then
+      Result := Result + ' ';
+    if NeedsShellQuote(Args[i]) then
+      Result := Result + ShellQuote(Args[i])
+    else
+      Result := Result + Args[i];
+  end;
+end;
+
+// True if the observed process is just an interactive/login shell:
+// capturing it as a command would be redundant (and fragile); empty cmd
+function IsPlainShell(const Args: array of string; const ACmd: string): boolean;
+var
+  Base: string;
+  i: integer;
+begin
+  Result := False;
+  if Length(Args) > 0 then
+    Base := ExtractFileName(Args[0])
+  else
+    Base := ExtractFileName(ACmd);
+  // '-bash' (login shell) and variants
+  if (Base <> '') and (Base[1] = '-') then
+    Delete(Base, 1, 1);
+  Base := LowerCase(Base);
+  if (Base <> 'bash') and (Base <> 'sh') and (Base <> 'zsh') and
+     (Base <> 'dash') and (Base <> 'fish') and (Base <> 'ksh') then
+    Exit;
+  for i := 1 to High(Args) do
+    if (Args[i] <> '-i') and (Args[i] <> '-l') and
+       (Args[i] <> '--login') and (Args[i] <> '') then
+      Exit;
+  Result := True;
+end;
+
 
 function ValidWindowClassName(const AName: string): boolean;
 var

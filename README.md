@@ -191,13 +191,17 @@ survive a host reboot; profiles and preferences do.
   `~/.superterm/sessions/`; use `Ctrl-Q d`, the `Ctrl-Q s` session picker,
   `superterm --attach` and `superterm --list-sessions` to leave and return.
   `[session] server=detach` restores the classic detach-only flow.
-- **Session tabs** appear on the bottom row when you are attached to a
-  named session. Click a name to switch or `[+]` to create a session.
-  Brackets mark the active session. Switching moves only your viewer.
-  Programs keep running in the previous session, and other viewers stay
-  where they are. On narrow terminals, use the `<` and `>` buttons to
-  reach tabs that don't fit. The session picker shows the full names.
-- Up to 8 clients can attach to one daemon-owned desktop. Pane positions and
+- **Tabs inside a session** share one server. Click `[+]` on the bottom
+  row to open a shell in a new tab. Each tab keeps its own windows,
+  positions, minimized icons and zoom state. Programs in hidden tabs keep
+  running. Click a name to switch, or use the arrows on a narrow terminal.
+  Brackets mark the tab selected for everyone viewing this session.
+- **Save all tabs** with `Ctrl-Q l` or **Sessions → Save session as profile**.
+  Open the profile from **Profiles** or pick it when creating a session.
+  This starts programs again with the saved layouts. To return to the
+  running programs and their scrollback, detach with `Ctrl-Q d` and reattach
+  to the same server before shutting down the computer.
+- Up to 8 clients can attach to one session. Pane positions and
   sizes, minimized/maximized/fullscreen state and focus are shared; input is
   delivered in arrival order. Live move/resize outlines are synchronized, and
   per-pane leases allow different clients to manipulate different panes
@@ -738,14 +742,19 @@ Most chords are the ones tmux binds, so the muscle memory transfers.
 | `Ctrl-Q` arrows | Resize the focused pane |
 | `Ctrl-Q PgUp` / `Ctrl-Q PgDn` | History: a page back / forward |
 | `Ctrl-Q Home` / `Ctrl-Q End` | History: oldest line / back to live |
-| `Ctrl-Q 1..9` | Go to profile window N |
-| `Ctrl-Q n` / `Ctrl-Q p` | Next / previous profile window |
+| `Ctrl-Q 1..9` | Select tab N, or window N in a legacy profile |
+| `Ctrl-Q n` / `Ctrl-Q p` | Next / previous tab or legacy profile window |
 | `Ctrl-Q ,` | Rename the focused pane's title |
 | `Ctrl-Q t` | Tile the windows (opening one no longer re-tiles) |
 | `Ctrl-Q r` | Refresh the display |
 | `Ctrl-Q c` | Open a window class in a new pane |
-| `Ctrl-Q a` | Open the new session dialog, like clicking `[+]` |
-| `Ctrl-Q <` / `Ctrl-Q >` | Previous / next session tab in name order, also in fullscreen |
+| `Ctrl-Q a` | Open a new tab with a shell, like clicking `[+]` |
+| `Ctrl-Q <` / `Ctrl-Q >` | Previous / next tab, also in fullscreen |
+| `Ctrl-Q e` | Rename the selected tab (up to 8 characters) |
+| `Ctrl-Q {` / `Ctrl-Q }` | Move the selected tab left / right |
+| `Ctrl-Q u` | Confirm closing this tab and all its windows |
+| `Ctrl-Q l` | Save all tabs and windows as a profile |
+| `Sessions` → `New session...` | Start a separate session |
 | `Ctrl-Q s` | Session picker: attach to, rename or close sessions |
 | `Ctrl-Q d` | Detach the live session; reattach with `superterm --attach` |
 | `Sessions` → `Rename session...` | Rename the session you are attached to |

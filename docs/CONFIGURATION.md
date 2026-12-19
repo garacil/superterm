@@ -228,12 +228,21 @@ their intentional half-block/quadrant foreground-background pairs.
   with the control CLI (see [`CLI.md`](CLI.md)). `server=detach` restores
   the classic behaviour where the server only exists after detaching with
   the prefix + `d`.
-- The bottom row lists live named sessions available to this viewer.
-  A local workspace in `server=detach` mode has no tabs until it joins a
-  server. Use prefix + `a` to create a session and preserve that workspace.
-  Prefix + `<` and prefix + `>` cycle through sessions, wrapping at either
-  end. The shortcuts follow your configured prefix. The tab strip shares
-  the status row, so switching tabs leaves the desktop dimensions intact.
+- The bottom row shows the tabs of the current session. Each has its own
+  desktop, focus, window positions, minimized icons and maximized windows.
+  The selected tab is shared across viewers. Use prefix + `s` to change
+  sessions. The control CLI operates on the selected tab.
+- Click `[+]` or use prefix + `a` for a new tab with a shell. Prefix + `e`
+  gives it a unique name of 1–8 characters. Avoid periods, commas, double
+  quotes, brackets and tildes. There can be up to 32 tabs, each with up to
+  16 windows. Prefix + `<` and `>` wrap through them. Prefix + `{` and `}`
+  move the current tab one place left or right. Prefix + `u` asks before
+  closing all the windows on that tab. The last tab stays available even
+  when empty.
+- With `server=detach`, creating or renaming a tab starts the server for
+  the current workspace. Loading a saved tab profile also starts a server.
+  A session started with a binary predating tabs keeps its existing
+  behavior until you start a new session with the updated executable.
 - `multithread=1` (default) keeps the session daemon on its original single
   event-reactor thread. `multithread=N` sets the maximum **total** daemon
   threads, including the permanent client/socket reactor; the effective cap
@@ -595,10 +604,28 @@ Profiles saved by the UI also retain exact pane bounds (`bx`, `by`, `bw`,
 `0` through `15`; this is manager-owned state which preserves holes between
 icons instead of packing them again. Restored panes omit it.
 
-At runtime, use the `Profiles` menu to activate a profile, `Save current as
-profile...` to capture the current workspace, and `Manage profiles...` to
-edit them. `Ctrl-Q 1..9` and `Ctrl-Q n`/`p` switch between the
-windows of the active profile.
+### Saving and restoring a session with tabs
+
+Use **Sessions → Save session as profile** (prefix + `l`) or **Profiles →
+Save current as profile**. Choose a name. The profile includes every tab
+in display order, the selected tab, each tab's focused window, split tree,
+desktop size, window bounds, titles, minimized icon slots, zoom and
+fullscreen state. It records window classes or observed commands, working
+directories and scrollback capacity. Check the saved commands before
+sharing a profile or relaunching programs with side effects.
+
+To restore after a reboot, select the profile in **Sessions → New session**
+or make it the default in **Profiles → Manage profiles**. This creates
+new processes. To keep the actual processes, screen contents and history,
+detach and reattach while the server is still running.
+
+A profile saved by the tab-aware server has `tabs=1` in its header.
+`windows` lists the tabs, `focused_window` selects the active tab and the
+`panes` of each window section describe the windows on that tab. A pane
+with `zoom=1` and `fullscreen=1` owns the whole terminal. Existing profiles
+without `tabs=1` keep their single-workspace startup behavior. Prefix +
+`1..9` and `n`/`p` navigate the live tabs when several are open, or the
+workspaces of a legacy profile.
 
 ## Detached sessions
 

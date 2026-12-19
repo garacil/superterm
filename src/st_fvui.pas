@@ -26,7 +26,7 @@ const
   // cmSessionWizard=2112 and cmDetach=2113: pressing the 2nd terminal
   // in the menu launched the wizard and the 3rd one detached.
   // Ranges: 2100-2199 panes/app - 2200-2259 profiles (40 menu slots) -
-  // 2320-2349 classes (20 menu slots) - 2400-2439 windows - 2500-2539 minimized
+  // 2320-2349 classes (20 menu slots) - 2400-2441 windows - 2500-2539 minimized
   // - 2550-2569 session (detach/wizard) - 2600 help - 2700 language.
   WHEEL_LINES = 3;   // history lines per wheel notch
   // FreeVision does not wrap or compact TMenuBar entries: each one consumes
@@ -69,7 +69,7 @@ const
   cmOpenClass   = 2320;     // + stable menu slot (0..19)
   cmWindowNext   = 2400;
   cmWindowPrev   = 2401;
-  cmWindowBase   = 2410;   // + window index (0..15)
+  cmWindowBase   = 2410;   // + tab index (0..31)
   cmClassPick    = 2340;   // class picker for a new pane
   cmClassManage  = 2341;   // class manager
   cmWindowMinimize = 2500;
@@ -83,6 +83,12 @@ const
   cmSessionRename = 2553;   // rename the session this client is in
   cmSessionPrev   = 2554;
   cmSessionNext   = 2555;
+  cmTabNew        = 2556;
+  cmTabClose      = 2557;
+  cmTabRename     = 2558;
+  cmTabLeft       = 2559;
+  cmTabRight      = 2562;
+  cmTabError      = 2563;
   TabArrowWidth = 3;
   NewTabLabel = '[+]';
   cmSessionWizard = 2560;
@@ -310,9 +316,11 @@ type
     RemoteMode: boolean;
     RemoteLost: boolean;
     CurrentSessionName: string;
-    SessionTabs: TSessionInfoArray;
+    SessionTabs: TStrArray;
+    TabSnapshot: TSessionSnapshot;
+    TabScreens: integer;
+    TabError: string;
     ActiveTab: integer;
-    NextTabRefresh: QWord;
     DetachRequested: boolean;
     PrefixPending: boolean;
     Remote: TSessionClient;
@@ -600,7 +608,7 @@ type
     function ClipboardCellMarked(APane, AAbsRow, ACol: integer): boolean;
     function HandleCopyKey(var Event: TEvent): boolean;
     procedure DrainPaneOsc52(i: integer; AAlreadyPassed: boolean);
-    function AttachRemoteSession(const APath: string): boolean;
+    function AttachRemoteSession(const APath: string; FromTab: boolean = False): boolean;
     // server-always promotion keeps the already final local windows/screens;
     // it only adopts the newborn daemon transport and its latest snapshots.
     function AttachPromotedSession(const APath: string): boolean;
@@ -616,7 +624,10 @@ type
     function PromptAttachOnStart: boolean;
     procedure DoSessionPick;
     procedure SwitchSession(Path: string);
-    procedure RefreshSessionTabs;
+    function UseTabNavigation: boolean;
+    procedure TabCommand(Op: integer; const Value: string = '');
+    function ReceiveTab(const E: TSessionEvent): boolean;
+    function CaptureTabs(var P: TProfileSpec): boolean;
     procedure SelectSessionTab(AIndex: integer);
     procedure CycleSessionTab(Delta: integer);
     function HandleSessionTabClick(const Event: TEvent): boolean;
@@ -657,61 +668,6 @@ begin
   i := Pos(' ', Result);
   if i > 0 then
     Result := Copy(Result, 1, i - 1);
-end;
-
-// quote only when needed: INI values that start with a quote lose
-// their outer quotes when read back (TIniFile trims them)
-function NeedsShellQuote(const S: string): boolean;
-var
-  i: integer;
-begin
-  Result := S = '';
-  for i := 1 to Length(S) do
-    if not (S[i] in ['A'..'Z', 'a'..'z', '0'..'9', '_', '.', '/', ':', '=',
-      '@', '%', '^', ',', '+', '-']) then
-      Exit(True);
-end;
-
-function ArgsAsShell(const Args: TStringArray): string;
-var
-  i: integer;
-begin
-  Result := '';
-  for i := 0 to High(Args) do
-  begin
-    if i > 0 then
-      Result := Result + ' ';
-    if NeedsShellQuote(Args[i]) then
-      Result := Result + ShellQuote(Args[i])
-    else
-      Result := Result + Args[i];
-  end;
-end;
-
-// True if the observed process is just an interactive/login shell:
-// capturing it as a command would be redundant (and fragile); empty cmd
-function IsPlainShell(const Args: TStringArray; const ACmd: string): boolean;
-var
-  Base: string;
-  i: integer;
-begin
-  Result := False;
-  if Length(Args) > 0 then
-    Base := ExtractFileName(Args[0])
-  else
-    Base := ExtractFileName(ACmd);
-  // '-bash' (login shell) and variants
-  if (Base <> '') and (Base[1] = '-') then
-    Delete(Base, 1, 1);
-  Base := LowerCase(Base);
-  if (Base <> 'bash') and (Base <> 'sh') and (Base <> 'zsh') and
-     (Base <> 'dash') and (Base <> 'fish') and (Base <> 'ksh') then
-    Exit;
-  for i := 1 to High(Args) do
-    if (Args[i] <> '-i') and (Args[i] <> '-l') and
-       (Args[i] <> '--login') and (Args[i] <> '') then
-      Exit;
-  Result := True;
 end;
 
 // CommandWithInteractiveShell and WizardCommand now live in st_wclass,
@@ -2730,13 +2686,13 @@ begin
      App^.MemberStatusOverlay^.GetState(sfVisible) then
     TabEnd := Min(TabEnd, App^.MemberStatusOverlay^.Origin.X);
   N := Length(App^.SessionTabs);
-  if (not App^.RemoteMode) or (App^.ActiveTab < 0) or
+  if (App^.ActiveTab < 0) or
      (App^.ActiveTab >= N) or (TabEnd < 14) then
     Exit;
   TabWidth := 0;
   for I := 0 to N - 1 do
-    TabWidth := Max(TabWidth, Length(App^.SessionTabs[I].Name) + 2);
-  TabWidth := Min(TabWidth, 22);
+    TabWidth := Max(TabWidth, Length(App^.SessionTabs[I]) + 2);
+  TabWidth := Min(TabWidth, TAB_NAME_LEN + 2);
   Wanted := Min(44, TabWidth * N + Length(NewTabLabel));
   TabStart := ShortcutEnd(TabEnd - Wanted);
   Available := TabEnd - TabStart - Length(NewTabLabel);
@@ -2760,7 +2716,7 @@ begin
   NameWidth := TabWidth - 2;
   for I := FirstTab to FirstTab + TabCount - 1 do
   begin
-    S := App^.SessionTabs[I].Name;
+    S := App^.SessionTabs[I];
     if Length(S) > NameWidth then
       S := Copy(S, 1, NameWidth - 2) + '~' + S[Length(S)];
     if I = App^.ActiveTab then
@@ -3542,6 +3498,9 @@ begin
     PaneConnect[i] := '';
   ActiveProfile := -1;
   ActiveWindow := -1;
+  SessionTabs := ['main'];
+  ActiveTab := 0;
+  TabScreens := -1;
   ProfileMode := Length(Profiles) > 0;
   SkipSave := False;
   AbortRun := False;
@@ -5247,7 +5206,8 @@ begin
   if (AProfile < 0) or (AProfile >= Length(Profiles)) or
      (not Profiles[AProfile].Enabled) then
     Exit;
-  if AUseConfiguredWindow and (Cfg.DefaultWindow <> '') then
+  if AUseConfiguredWindow and not Profiles[AProfile].Tabs and
+     (Cfg.DefaultWindow <> '') then
     for I := 0 to High(Profiles[AProfile].Windows) do
       if Profiles[AProfile].Windows[I].Enabled and
          SameText(Profiles[AProfile].Windows[I].Name,
@@ -5943,7 +5903,7 @@ begin
   end;
 end;
 
-function TSuperApp.AttachRemoteSession(const APath: string): boolean;
+function TSuperApp.AttachRemoteSession(const APath: string; FromTab: boolean): boolean;
 var
   Snapshot: TSessionSnapshot;
   NewLay, OldLay: TLayout;
@@ -5965,18 +5925,30 @@ begin
   RemoteMembershipReady := False;
   ResetRemotePreviewState;
   ResetRemoteZoomState;
-  Remote := TSessionClient.Create;
-  if not Remote.Connect(APath, Snapshot, ScreenWidth, ScreenHeight) then
+  if FromTab then
   begin
-    // a version mismatch is worth explaining: otherwise the user just gets a
-    // fresh local session and no idea why the attach did not happen
-    AttachFailReason := Remote.AttachError;
-    if DebugActive and (AttachFailReason <> '') then
-      DebugLog('attach: refused -- ' + AttachFailReason);
-    Remote.Free;
-    Remote := nil;
-    Exit;
+    Snapshot := TabSnapshot;
+    TabSnapshot := Default(TSessionSnapshot);
+    ReleaseRuntime;
+  end
+  else
+  begin
+    Remote := TSessionClient.Create;
+    if not Remote.Connect(APath, Snapshot, ScreenWidth, ScreenHeight) then
+    begin
+      // a version mismatch is worth explaining: otherwise the user just gets a
+      // fresh local session and no idea why the attach did not happen
+      AttachFailReason := Remote.AttachError;
+      if DebugActive and (AttachFailReason <> '') then
+        DebugLog('attach: refused -- ' + AttachFailReason);
+      Remote.Free;
+      Remote := nil;
+      Exit;
+    end;
   end;
+  TabScreens := -1;
+  SessionTabs := Snapshot.TabNames;
+  ActiveTab := Snapshot.ActiveTab;
   RemoteDeskW := Snapshot.DeskW;
   RemoteDeskH := Snapshot.DeskH;
   RemoteClientCount := Snapshot.ClientCount;
@@ -6021,9 +5993,12 @@ begin
     Lay.Focused := -1
   else if (Lay.Focused < 0) or (Lay.Focused >= N) then
     Lay.Focused := 0;
-  ProfileMode := False;
-  ActiveProfile := -1;
-  ActiveWindow := -1;
+  if not FromTab then
+  begin
+    ProfileMode := False;
+    ActiveProfile := -1;
+    ActiveWindow := -1;
+  end;
   RemoteMode := True;
   RemoteAttachSettling := True;
   CurrentSessionName := Snapshot.Name;
@@ -6142,11 +6117,11 @@ begin
   // Attaching never sends the host's size to the daemon.
   RemoteAttachSettling := False;
   RepaintChanges;
+  Lay.Focused := Snapshot.Focused;
   if Lay.Focused >= 0 then
     FocusPane(Lay.Focused);
   RebuildMenu;
   CurrentSessionSocket := APath;
-  RefreshSessionTabs;
   RemoteLayoutHash := ComputeLayoutHash;
   RemoteHostSizeArmed := True;
   RemoteMembershipReady := True;
@@ -6259,7 +6234,10 @@ begin
     Lay.Focused := Snapshot.Focused;
     CurrentSessionName := Snapshot.Name;
     CurrentSessionSocket := APath;
-    RefreshSessionTabs;
+    SessionTabs := Snapshot.TabNames;
+    ActiveTab := Snapshot.ActiveTab;
+    TabScreens := -1;
+    if StatusLine <> nil then StatusLine^.DrawView;
     // AttachRemoteSession rebuilds the menu once it knows the session; this
     // path never did, so the rows that only exist for a named session -- the
     // "Session:" line, and now Rename session -- were missing for everyone
@@ -6387,7 +6365,7 @@ begin
   CollectPaneGeom(DGeom, DW, DH);
   StartResult := StartDetachedServer(SessName, ProfName, Lay, PtyRefs,
     ScreenRefs, Titles, Terms, Lay.Focused, DGeom, DW, DH, Fixed,
-    @PrepareDetachedServerChild);
+    Profiles, ActiveProfile, ActiveWindow, @PrepareDetachedServerChild);
   case StartResult of
     dssFailed:
       begin
@@ -6484,7 +6462,9 @@ begin
   // Only the initial restricted SSH entry has no independent workspace to
   // recover.  Later New-session transactions, even in an SSH UI, can restore
   // their old daemon and must not poison the application with AbortRun.
-  PromoteWorkspace('', False, SshEntryMode);
+  PromoteWorkspace('', ProfileMode and (ActiveProfile >= 0) and
+    (ActiveProfile < Length(Profiles)) and Profiles[ActiveProfile].Tabs,
+    SshEntryMode);
 end;
 
 // leaves the current remote session closing its daemon: the profile
@@ -6507,6 +6487,8 @@ begin
   RemoteMode := False;
   CurrentSessionSocket := '';
   CurrentSessionName := '';
+  SessionTabs := ['main'];
+  ActiveTab := 0;
   ReleaseRuntime;
 end;
 
@@ -6621,80 +6603,126 @@ begin
     // The socket moved with the name; keep the path this client talks through
     // in step or the next control request goes to a file that is gone.
     CurrentSessionSocket := SessionSocketPathFor(Settled);
-    RefreshSessionTabs;
   end;
   RebuildMenu;
 end;
 
-procedure TSuperApp.RefreshSessionTabs;
+// A replacement snapshot can span several Idle batches. Keep the existing
+// desktop intact until every screen has arrived, in pane order.
+function TSuperApp.ReceiveTab(const E: TSessionEvent): boolean;
 var
-  Fresh: TSessionInfoArray;
-  I, J, Selected: integer;
-  Item: TSessionInfo;
-  Changed: boolean;
+  SavedSuppress: boolean;
 begin
-  NextTabRefresh := GetTickCount64 + 1000;
-  if not RemoteMode then Exit;
-  ReadSessionTabs(Fresh);
-  // Directory traversal order is unstable across creation and rename.
-  // Keep the ordering case-sensitive, like --attach.
-  for I := 1 to High(Fresh) do
-  begin
-    Item := Fresh[I];
-    J := I;
-    while (J > 0) and (Fresh[J - 1].Name > Item.Name) do
-    begin
-      Fresh[J] := Fresh[J - 1];
-      Dec(J);
-    end;
-    Fresh[J] := Item;
+  Result := False;
+  case E.Kind of
+    sekTabBegin:
+      begin
+        if (TabScreens >= 0) or not Remote.DecodeSnapshot(E.Data, TabSnapshot)
+          or (Length(TabSnapshot.TabNames) = 0) then Exit;
+        TabScreens := 0;
+      end;
+    sekTabScreen:
+      begin
+        if (TabScreens < 0) or (E.Pane <> TabScreens) or
+           (TabScreens >= TabSnapshot.PaneCount) then Exit;
+        TabSnapshot.Panes[TabScreens].ScreenData := E.Data;
+        Inc(TabScreens);
+      end;
+    sekTabReady:
+      begin
+        if (TabScreens < 0) or (TabScreens <> TabSnapshot.PaneCount) then Exit;
+        SavedSuppress := SuppressFlush;
+        SuppressFlush := True;
+        try
+          if PassthroughActive then ExitPassthrough;
+          if CopyMode then EndCopyMode(False);
+          PrefixPending := False;
+          if not AttachRemoteSession(CurrentSessionSocket, True) then Exit;
+          if not Remote.AcknowledgeTab then Exit;
+        finally
+          SuppressFlush := SavedSuppress;
+        end;
+      end;
   end;
-  Selected := -1;
-  Changed := Length(SessionTabs) <> Length(Fresh);
-  for I := 0 to High(Fresh) do
+  Result := True;
+end;
+
+function TSuperApp.UseTabNavigation: boolean;
+begin
+  // Legacy profile windows still start separate workspaces. A saved tab
+  // profile must never restart the daemon when its last tab is selected.
+  Result := (Length(SessionTabs) > 1) or (ProfileMode and
+    (ActiveProfile >= 0) and (ActiveProfile < Length(Profiles)) and
+    Profiles[ActiveProfile].Tabs);
+end;
+
+procedure TSuperApp.TabCommand(Op: integer; const Value: string);
+var
+  Buf: ShortString;
+  NameS: string;
+  I: integer;
+begin
+  if (Op in [TAB_CREATE, TAB_RENAME]) and not RemoteMode then
+    if not PromoteWorkspace('', True) then Exit;
+  if not RemoteMode or (Remote = nil) or (TabScreens >= 0) then Exit;
+  if Length(SessionTabs) = 0 then
   begin
-    if Fresh[I].SocketPath = CurrentSessionSocket then
-      Selected := I;
-    if not Changed then
-      Changed := (SessionTabs[I].SocketPath <> Fresh[I].SocketPath) or
-        (SessionTabs[I].Id <> Fresh[I].Id);
+    MessageBox(UiText('This session server predates tabs.',
+      'El servidor de esta sesion no admite pesta'#164'as.'), nil,
+      mfInformation or mfOKButton);
+    Exit;
   end;
-  if not Changed and (Selected = ActiveTab) then Exit;
-  SessionTabs := Fresh;
-  ActiveTab := Selected;
-  if StatusLine <> nil then StatusLine^.DrawView;
+  if Op in [TAB_RENAME, TAB_CLOSE] then
+  begin
+    if PassthroughActive then ExitPassthrough;
+    if CopyMode then EndCopyMode(False);
+  end;
+  NameS := Value;
+  case Op of
+    TAB_CLOSE:
+      begin
+        if Length(SessionTabs) = 1 then
+        begin
+          MessageBox(UiText('Keep at least one tab.',
+            'Debe quedar una pesta'#164'a.'), nil, mfInformation or mfOKButton);
+          Exit;
+        end;
+        if MessageBox(UiText('Close this tab and all its windows?',
+          'Cerrar esta pesta'#164'a y todas sus ventanas?'), nil,
+          mfConfirmation or mfYesNoCancel) <> cmYes then Exit;
+      end;
+    TAB_RENAME:
+      begin
+        Buf := SessionTabs[ActiveTab];
+        if InputBox(UiText('Rename tab', 'Renombrar pesta'#164'a'),
+          UiText('Tab name:', 'Nombre:'), Buf, TAB_NAME_LEN) <> cmOK then Exit;
+        NameS := Trim(Buf);
+        if (NameS = '') or (NameS = SessionTabs[ActiveTab]) then Exit;
+        for I := 0 to High(SessionTabs) do
+          if (I <> ActiveTab) and SameText(NameS, SessionTabs[I]) then
+          begin
+            MessageBox(UiText('Tab name already in use.',
+              'Ese nombre ya esta en uso.'), nil, mfError or mfOKButton);
+            Exit;
+          end;
+      end;
+  end;
+  if RemoteGeometryDirty or RemoteTreeDirty then SyncRemoteLayout;
+  Remote.SendTab(Op, NameS);
 end;
 
 procedure TSuperApp.SelectSessionTab(AIndex: integer);
-var
-  Target: TSessionInfo;
-  I: integer;
 begin
-  if (not RemoteMode) or (AIndex < 0) or (AIndex > High(SessionTabs)) or
-     (AIndex = ActiveTab) then Exit;
-  Target := SessionTabs[AIndex];
-  // A click can race a rename, name reuse or a change to the nesting
-  // chain. Recheck the identity and eligibility before detaching.
-  RefreshSessionTabs;
-  if ActiveTab < 0 then Exit;
-  for I := 0 to High(SessionTabs) do
-    if (SessionTabs[I].Id = Target.Id) and
-       (SessionTabs[I].SocketPath = Target.SocketPath) then
-    begin
-      SwitchSession(Target.SocketPath);
-      Exit;
-    end;
+  if (AIndex >= 0) and (AIndex < Length(SessionTabs)) and
+     (AIndex <> ActiveTab) then TabCommand(TAB_SELECT, IntToStr(AIndex));
 end;
 
 procedure TSuperApp.CycleSessionTab(Delta: integer);
 var
   N: integer;
 begin
-  // Fullscreen suspends the status row's periodic refresh.
-  RefreshSessionTabs;
   N := Length(SessionTabs);
-  if (N > 1) and (ActiveTab >= 0) then
-    SwitchSession(SessionTabs[(ActiveTab + N + Delta) mod N].SocketPath);
+  if N > 1 then SelectSessionTab((ActiveTab + N + Delta) mod N);
 end;
 
 function TSuperApp.HandleSessionTabClick(const Event: TEvent): boolean;
@@ -6704,7 +6732,7 @@ var
 begin
   Result := False;
   Bar := PGeometryStatusLine(StatusLine);
-  if (Bar = nil) or (Bar^.TabCount = 0) or (not RemoteMode) or
+  if (Bar = nil) or (Bar^.TabCount = 0) or
      (not Bar^.MouseInView(Event.Where)) then Exit;
   X := Event.Where.X - Bar^.Origin.X;
   if X < Bar^.TabStart then Exit;
@@ -6716,7 +6744,7 @@ begin
   RightEdge := Bar^.TabEnd - Length(NewTabLabel);
   if X >= RightEdge then
   begin
-    Message(@Self, evCommand, cmSessionNew, nil);
+    Message(@Self, evCommand, cmTabNew, nil);
     Exit;
   end;
   if Bar^.TabOverflow then Dec(RightEdge, TabArrowWidth);
@@ -6740,8 +6768,6 @@ begin
     SwitchSession(Path);
 end;
 
-// The picker and the tab strip share a single detach/attach transaction.
-// Path is passed by value because a successful attach replaces SessionTabs.
 procedure TSuperApp.SwitchSession(Path: string);
 var
   OldPath, Failure: string;
@@ -7046,7 +7072,7 @@ begin
   CollectPaneGeom(DGeom, DW, DH);
   StartResult := StartDetachedServer(SessName, ProfName, Lay, PtyRefs,
     ScreenRefs, Titles, Terms, Lay.Focused, DGeom, DW, DH, Fixed,
-    @PrepareDetachedServerChild);
+    Profiles, ActiveProfile, ActiveWindow, @PrepareDetachedServerChild);
   if StartResult = dssFailed then
   begin
     MessageBox(UiText('Could not create the detached session server.',
@@ -7130,6 +7156,7 @@ begin
   Lay := NewLay;
   ActiveProfile := AProfile;
   ActiveWindow := AWindow;
+  ProfileMode := True;
   if IsDesktopSizeValid(WS.DeskW, WS.DeskH) then
   begin
     DeskW := WS.DeskW;
@@ -7279,7 +7306,7 @@ begin
         WR.Assign(0, 0, RD.B.X - RD.A.X, RD.B.Y - RD.A.Y);
         Win[i]^.Locate(WR);
         Win[i]^.Zoomed := True;
-        Win[i]^.FullScreen := False;
+        Win[i]^.FullScreen := WS.Panes[i].FullScreen;
       end;
     end;
   // Minimized windows are also prepared off-desktop.  Calling the interactive
@@ -7367,6 +7394,7 @@ begin
       if Win[i]^.Minimized then
         Result.Panes[i].IconSlot := Win[i]^.IconSlot;
       Result.Panes[i].Zoomed := Win[i]^.Zoomed;
+      Result.Panes[i].FullScreen := Win[i]^.FullScreen;
     end;
     if (PaneTerm[i] >= 0) and (PaneTerm[i] < Length(WClasses)) then
       Result.Panes[i].WClass := WClasses[PaneTerm[i]].Name
@@ -7397,6 +7425,34 @@ begin
   end;
 end;
 
+function TSuperApp.CaptureTabs(var P: TProfileSpec): boolean;
+var
+  Reply: string;
+  Stream: TStringStream;
+  Snapshot: TProfileSpec;
+begin
+  Result := False;
+  if RemoteGeometryDirty or RemoteTreeDirty then SyncRemoteLayout;
+  if CtlSimple(CurrentSessionSocket, FRAME_CTL_TABS, -1, nil, Reply) then
+  begin
+    Stream := TStringStream.Create(Reply);
+    try
+      if ReadProfileSnapshot(Stream, Snapshot) then
+      begin
+        P.Tabs := True;
+        P.Windows := Snapshot.Windows;
+        P.FocusedWindow := Snapshot.FocusedWindow;
+        Exit(True);
+      end;
+    finally
+      Stream.Free;
+    end;
+  end;
+  MessageBox(UiText('Could not read all tabs. Profile unchanged.',
+    'No se pudieron leer todas las pesta'#164'as. Perfil sin cambios.'),
+    nil, mfError or mfOKButton);
+end;
+
 function TSuperApp.SaveWorkspaceAsProfile(const AName: string): boolean;
 var
   P: TProfileSpec;
@@ -7412,9 +7468,16 @@ begin
   P.Name := AName;
   P.Enabled := True;
   P.Origin := coUser;
-  P.FocusedWindow := 0;
-  SetLength(P.Windows, 1);
-  P.Windows[0] := CaptureCurrentAsWindow(UiText('main', 'principal'));
+  if RemoteMode and (Length(SessionTabs) > 0) then
+  begin
+    if not CaptureTabs(P) then Exit;
+  end
+  else
+  begin
+    P.FocusedWindow := 0;
+    SetLength(P.Windows, 1);
+    P.Windows[0] := CaptureCurrentAsWindow(UiText('main', 'principal'));
+  end;
   try
     Result := UpsertUserProfileAtomic(ConfigFile, SystemConfigFile, P,
       Profiles);
@@ -7466,8 +7529,8 @@ begin
   end;
   if not SaveWorkspaceAsProfile(NameS) then
     Exit;
-  // no FormatStr: the name could contain '%'
-  MessageBox(UiText('Profile saved: ', 'Perfil guardado: ') + NameS, nil,
+  MessageBox(UiText('Profile saved: ', 'Perfil guardado: ') +
+    StringReplace(NameS, '%', '%%', [rfReplaceAll]), nil,
     mfInformation or mfOKButton);
 end;
 
@@ -7500,26 +7563,35 @@ begin
         if (ActiveProfile >= 0) and (ActiveProfile < Length(Profiles)) then
           ActiveName := Profiles[ActiveProfile].Name;
         P := Profiles[Tgt];
-        // Record assignment shares nested dynamic arrays. Copy the window
-        // vector before replacing one entry so a failed commit cannot mutate
-        // the live profile array in memory.
-        P.Windows := Copy(Profiles[Tgt].Windows, 0,
-          Length(Profiles[Tgt].Windows));
-        if ProfileMode and (Tgt = ActiveProfile) and (ActiveWindow >= 0) and
-           (ActiveWindow < Length(P.Windows)) then
+        if RemoteMode and (Length(SessionTabs) > 0) and
+           (P.Tabs or (Length(SessionTabs) > 1) or
+            not (ProfileMode and (Tgt = ActiveProfile))) then
         begin
-          // save the current workspace ONLY into the active window of the
-          // profile, preserving its other windows
-          P.Windows[ActiveWindow] :=
-            CaptureCurrentAsWindow(P.Windows[ActiveWindow].Name);
-          P.FocusedWindow := ActiveWindow;
+          if not CaptureTabs(P) then Exit;
         end
         else
         begin
-          SetLength(P.Windows, 1);
-          P.Windows[0] :=
-            CaptureCurrentAsWindow(UiText('main', 'principal'));
-          P.FocusedWindow := 0;
+          // Record assignment shares nested dynamic arrays. Copy the window
+          // vector before replacing one entry so a failed commit cannot mutate
+          // the live profile array in memory.
+          P.Windows := Copy(Profiles[Tgt].Windows, 0,
+            Length(Profiles[Tgt].Windows));
+          if ProfileMode and (Tgt = ActiveProfile) and (ActiveWindow >= 0) and
+             (ActiveWindow < Length(P.Windows)) then
+          begin
+            // save the current workspace ONLY into the active window of the
+            // profile, preserving its other windows
+            P.Windows[ActiveWindow] :=
+              CaptureCurrentAsWindow(P.Windows[ActiveWindow].Name);
+            P.FocusedWindow := ActiveWindow;
+          end
+          else
+          begin
+            SetLength(P.Windows, 1);
+            P.Windows[0] :=
+              CaptureCurrentAsWindow(UiText('main', 'principal'));
+            P.FocusedWindow := 0;
+          end;
         end;
         P.Origin := coUser;
         try
@@ -7760,8 +7832,8 @@ begin
     'Program  m menu   ? this help   x exit superterm',
     'Programa m menu   ? esta ayuda  x salir de superterm');
   Lines[11] := UiText(
-    'Tabs     < previous session    > next session    a new session',
-    'Pesta'#164'as < sesion anterior     > sesion siguiente   a nueva sesion');
+    'Tabs     a new   e rename   u close   < > switch   { } move   l save',
+    'Pesta'#164'as a nueva e nombre   u cerrar  < > cambiar  { } mover  l guardar');
   Lines[12] := UiText(
     K + ' twice sends one literal ' + K + ' to the pane.',
     K + ' dos veces manda un ' + K + ' literal al panel.');
@@ -7912,8 +7984,8 @@ begin
       'No se pudo iniciar el perfil.'), nil,
       mfError or mfOKButton);
   end
-  else
-    ProfileMode := True;
+  else if Profiles[AIndex].Tabs and not RemoteMode then
+    PromoteToServer;
 end;
 
 procedure TSuperApp.DoSwitchWindow(AIndex: integer);
@@ -10490,7 +10562,12 @@ begin
         's': PrefixCmd := cmSessionPick;
         '<': PrefixCmd := cmSessionPrev;
         '>': PrefixCmd := cmSessionNext;
-        'a': PrefixCmd := cmSessionNew;
+        'a': PrefixCmd := cmTabNew;
+        'e': PrefixCmd := cmTabRename;
+        'u': PrefixCmd := cmTabClose;
+        '{': PrefixCmd := cmTabLeft;
+        '}': PrefixCmd := cmTabRight;
+        'l': PrefixCmd := cmProfileSaveAs;
         'c': PrefixCmd := cmClassPick;
         // Exit is x, not q: the prefix is Ctrl-Q, so prefix-then-q is one
         // stutter away from quitting, and q is a key people press constantly
@@ -10773,8 +10850,9 @@ begin
           mfInformation or mfOKButton);
       cmSaveSess:
         begin
-          // contextual toast: each mode states exactly what was saved
-          if ProfileMode then
+          if RemoteMode and (Length(SessionTabs) > 0) then
+            RunProfileSaveAs
+          else if ProfileMode then
           begin
             if RememberProfileSelection then
               MessageBox(UiText('Profile selection saved.',
@@ -10805,6 +10883,12 @@ begin
           if CopyMode then EndCopyMode(False);
           DoNewSession;
         end;
+      cmTabNew: TabCommand(TAB_CREATE);
+      cmTabRename: TabCommand(TAB_RENAME);
+      cmTabClose: TabCommand(TAB_CLOSE);
+      cmTabLeft: TabCommand(TAB_LEFT);
+      cmTabRight: TabCommand(TAB_RIGHT);
+      cmTabError: MessageBox(TabError, nil, mfError or mfOKButton);
       cmSessionPrev: CycleSessionTab(-1);
       cmSessionNext: CycleSessionTab(1);
       cmDetach: RequestDetach;
@@ -10917,7 +11001,17 @@ begin
           DoSwitchProfile(i);
       end
       else if Event.Command = cmProfileSaveAs then
-        RunProfileSaveAs
+      begin
+        if PassthroughActive then ExitPassthrough;
+        RunProfileSaveAs;
+      end
+      else if UseTabNavigation and (Event.Command = cmWindowNext) then
+        CycleSessionTab(1)
+      else if UseTabNavigation and (Event.Command = cmWindowPrev) then
+        CycleSessionTab(-1)
+      else if UseTabNavigation and (Event.Command >= cmWindowBase) and
+          (Event.Command < cmWindowBase + MAX_TABS) then
+        SelectSessionTab(Event.Command - cmWindowBase)
       else if Event.Command = cmProfileManage then
         DoProfileManage
       else if ProfileMode and (ActiveProfile >= 0) and
@@ -11113,7 +11207,9 @@ begin
     // no mouse, no menu, and Ctrl-C never even reached the pane. Take a
     // bounded batch and come back next tick; the daemon queues the rest and
     // throttles the pane if we genuinely fall behind.
-    if Current = PView(Desktop) then
+    // Desktop.ExecView leaves Application.Current pointing at Desktop.
+    // Wait for that dialog too before disposing views or raising a window.
+    if (Current = PView(Desktop)) and (TopView = PView(@Self)) then
     begin
       Drained := 0;
       Deadline := GetTickCount64 + 20;
@@ -11124,6 +11220,22 @@ begin
       begin
         Inc(Drained);
       case RemoteEvent.Kind of
+        sekTabBegin, sekTabScreen, sekTabReady:
+          begin
+            if not ReceiveTab(RemoteEvent) then
+            begin
+              SkipSave := True;
+              RemoteLost := True;
+              RemoteMode := False;
+              Message(@Self, evCommand, cmQuit, nil);
+              Break;
+            end;
+            if RemoteEvent.Kind = sekTabReady then
+            begin
+              Touched := Default(TTouchedPanes);
+              FullRedraw := True;
+            end;
+          end;
         sekOutput:
           if (RemoteEvent.Pane >= 0) and (RemoteEvent.Pane < MAX_PANES) and
              (Length(RemoteEvent.Data) > 0) then
@@ -11165,7 +11277,15 @@ begin
             // both observe 15 and enqueue creation together, so the loser
             // must also surface the serialized server rejection instead of
             // dropping it into the debug log.
-            if SameText(Trim(RemoteEvent.Text), 'max panes') then
+            if Pos('tab', LowerCase(RemoteEvent.Text)) > 0 then
+            begin
+              TabError := RemoteEvent.Text;
+              PendingEvent := Default(TEvent);
+              PendingEvent.What := evCommand;
+              PendingEvent.Command := cmTabError;
+              PutEvent(PendingEvent);
+            end
+            else if SameText(Trim(RemoteEvent.Text), 'max panes') then
             begin
               // MessageBox is modal and cannot safely run inside Idle's
               // socket-drain loop. FreeVision's PutEvent stores one pending
@@ -11260,7 +11380,6 @@ begin
             CurrentSessionSocket :=
               SessionSocketPathFor(CurrentSessionName);
             RememberSshEntrySession(CurrentSessionName);
-            RefreshSessionTabs;
             RebuildMenu;
           end;
         sekFocusEv:
@@ -11340,9 +11459,6 @@ begin
       end;
     end;
     UpdateMemberNotices(GetTickCount64);
-    if RemoteMode and (not PassthroughActive) and
-       (GetTickCount64 >= NextTabRefresh) then
-      RefreshSessionTabs;
     if RemoteMode and RemoteZoomPending and
        (Tick - RemoteZoomSentTick >= 2500) then
     begin
@@ -11946,7 +12062,13 @@ begin
 
   // ---- Windows: only workspace navigation of the active profile ----
   WindowItems := nil;
-  if ProfileMode and (ActiveProfile >= 0) and
+  if UseTabNavigation then
+  begin
+    for i := High(SessionTabs) downto 0 do
+      WindowItems := NewItem(ActiveMark(i = ActiveTab) + SessionTabs[i],
+        '', kbNoKey, cmWindowBase + i, hcNoContext, WindowItems);
+  end
+  else if ProfileMode and (ActiveProfile >= 0) and
      (ActiveProfile < Length(Profiles)) then
   begin
     for i := Length(Profiles[ActiveProfile].Windows) - 1 downto 0 do
@@ -12138,10 +12260,19 @@ begin
     '~A~sistente de sesion rapida...'), '', kbNoKey, cmSessionWizard,
     hcNoContext, SessItems);
   SessItems := NewItem(UiText('~N~ew session...', '~N~ueva sesion...'),
-    PrefixKeyLabel(Cfg.PrefixKey) + ' a',
-    kbNoKey, cmSessionNew, hcNoContext, SessItems);
+    '', kbNoKey, cmSessionNew, hcNoContext, SessItems);
+  SessItems := NewLine(SessItems);
+  SessItems := NewItem(UiText('Save session as profile...',
+    'Guardar sesion como perfil...'), PrefixKeyLabel(Cfg.PrefixKey) + ' l',
+    kbNoKey, cmProfileSaveAs, hcNoContext, SessItems);
   if RemoteMode then
   begin
+    SessItems := NewItem(UiText('Close tab...', 'Cerrar pesta'#164'a...'),
+      PrefixKeyLabel(Cfg.PrefixKey) + ' u', kbNoKey, cmTabClose, hcNoContext, SessItems);
+    SessItems := NewItem(UiText('Move tab right', 'Mover pesta'#164'a a la derecha'),
+      PrefixKeyLabel(Cfg.PrefixKey) + ' }', kbNoKey, cmTabRight, hcNoContext, SessItems);
+    SessItems := NewItem(UiText('Move tab left', 'Mover pesta'#164'a a la izquierda'),
+      PrefixKeyLabel(Cfg.PrefixKey) + ' {', kbNoKey, cmTabLeft, hcNoContext, SessItems);
     SessItems := NewItem(UiText('Next tab', 'Pesta'#164'a siguiente'),
       PrefixKeyLabel(Cfg.PrefixKey) + ' >', kbNoKey, cmSessionNext,
       hcNoContext, SessItems);
@@ -12149,6 +12280,10 @@ begin
       PrefixKeyLabel(Cfg.PrefixKey) + ' <', kbNoKey, cmSessionPrev,
       hcNoContext, SessItems);
   end;
+  SessItems := NewItem(UiText('Rename tab...', 'Renombrar pesta'#164'a...'),
+    PrefixKeyLabel(Cfg.PrefixKey) + ' e', kbNoKey, cmTabRename, hcNoContext, SessItems);
+  SessItems := NewItem(UiText('New tab', 'Nueva pesta'#164'a'),
+    PrefixKeyLabel(Cfg.PrefixKey) + ' a', kbNoKey, cmTabNew, hcNoContext, SessItems);
   SessItems := NewLine(SessItems);
   // Renaming the session you are in. The picker renames any other one; this
   // row is for the common case of realising halfway through what this session

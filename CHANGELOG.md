@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Tabs within each session
+
+The bottom row now groups windows into tabs inside the current session.
+Create, name, reorder and close tabs from the Sessions menu. Moving,
+minimizing or maximizing a window affects only the tab that owns it.
+Attached viewers share the selected tab. Hidden shells continue to run.
+
+Use `Ctrl-Q l` to save the complete session layout as a profile. Restore it
+from the Profiles menu or when creating a session. Existing profiles keep
+their previous launch behavior. `Ctrl-Q s` still opens the session picker.
+
 ## 5.2.15 - 2026-10
 
 Six changes, one patch level each: issues #5, #6 and #7, the last of them in
