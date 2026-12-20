@@ -42,17 +42,13 @@ Two of these needed explicit initialisation (`argc := 0`, `buf := Default(...)`)
 correctness but because the compiler's flow analysis cannot see through `Move` and the
 syscall, and the build must stay at zero hints.
 
-## The mouse: FreeVision's RTL driver is a stub on darwin — `vendor/fv322/drivers.pas`
+## The mouse on Darwin
 
-Darwin is a BSD, so FPC's `Mouse` unit compiles as `NOMOUSE`: `DetectMouse` returns 0 and
-nothing ever enables xterm reporting. The darwin branches in `DetectMouse` /
-`EnableTmuxMouse` (with the `IsXtermClass` helper) emit the SGR-1006 enable sequences
-themselves for xterm-class terminals, so clicks and drags work in Terminal.app and iTerm2.
-Incoming sequences are decoded by the RTL **keyboard** unit, which is not stubbed, so only
-the enabling side was missing.
-
-This is the only change inside vendored FreeVision, and it is documented in
-`vendor/fv322/README.md` as well.
+The FPC mouse unit is a `NOMOUSE` stub on Darwin. SuperTerm registers
+`st_mouse` before Free Vision initializes and decodes SGR reports through
+`st_kbd`. The driver uses the nonblocking video writer for tracking mode
+changes. It disables Free Vision's duplicate terminal writes so a stalled
+PTY cannot block detach. See `vendor/fv322/README.md`.
 
 ## Button shadows: soft ink on darwin only — `vendor/fv322/dialogs.pas`
 

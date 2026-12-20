@@ -8472,13 +8472,8 @@ begin
   PassFilterLen := 0;
   // undo modes a full-screen app commonly leaves set, and make sure we are
   // on superterm's (alternate) screen with sane defaults before repainting.
-  // The mouse must be RE-ENABLED, not disabled: FreeVision turned it on once
-  // at startup (vendor/fv322/drivers.pas, ?1000/1002/1003/1006h) and guards
-  // that with a sticky TmuxMouseEnabled flag, so it never re-emits the enable.
-  // The maximized app left its own tracking modes set (or cleared); if we exit
-  // with the mouse OFF, FreeVision still thinks it is ON and the pointer goes
-  // dead -- no clicks reach the menu, status line or frames. Re-assert exactly
-  // FreeVision's enable set so reporting is live again for the window manager.
+  // A full-screen app can leave mouse tracking disabled. Restore the
+  // modes owned by st_mouse before the window manager takes input again.
   // The terminal draws an I-beam pointer while mouse tracking is off (and a
   // full-screen app may also have pinned the pointer shape via OSC 22); the
   // mouse re-enable above brings the arrow back, and OSC 22 with the default

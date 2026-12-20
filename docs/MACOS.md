@@ -62,8 +62,8 @@ Recommended terminal profile settings:
   the `Ctrl-Q` prefix behave as on GNU/Linux.
 - **Mouse**: works out of the box — clicks (menus, pane focus, split) and
   drag-to-resize. superterm enables xterm SGR mouse reporting itself on macOS
-  because the FPC RTL mouse driver is a `NOMOUSE` stub on Darwin (see the
-  `{$IFDEF DARWIN}` block in `vendor/fv322/drivers.pas`). Nothing to configure.
+  through `src/st_mouse.pas` because the FPC RTL mouse driver is a `NOMOUSE`
+  stub on Darwin. Nothing to configure.
 
 ## Platform notes (how macOS differs internally)
 

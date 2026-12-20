@@ -292,6 +292,9 @@ begin
   // the renderer's pointer only now, before TApplication.Init starts the
   // selected mouse driver.
   InstallMouseOutputWriter(@st_video.WriteRaw);
+  // FreeVision's fallback writes directly to stdout, which can block on
+  // detach when a terminal stops reading. st_mouse owns both mode changes.
+  Drivers.MouseDriverHandlesTracking := True;
   {$IFDEF LINUX}
   InstallMousePointerPainter(@st_video.SetSoftPointer);
   {$ENDIF}

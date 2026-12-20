@@ -16,6 +16,11 @@ Terminal.app/iTerm2. Linux/other platforms are unaffected (the branch is
 compiled out). The incoming SGR sequences are decoded by the RTL keyboard unit,
 which is not stubbed.
 
+SuperTerm sets `Drivers.MouseDriverHandlesTracking` before initializing the
+application. Its own `st_mouse` driver enables and disables tracking through
+the nonblocking video writer. This bypasses the Free Vision fallback above,
+whose direct stdout writes can stall shutdown on a full terminal queue.
+
 `compile.sh` adds this directory before the installed Free Vision unit path;
 the system package is not modified.
 

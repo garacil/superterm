@@ -2557,6 +2557,12 @@ finalization
   CloseOutputDescriptor(OutputWakePipe[1]);
   CloseOutputDescriptor(OutputProgressPipe[0]);
   CloseOutputDescriptor(OutputProgressPipe[1]);
+  {$IFDEF DARWIN}
+  // Darwin can wait in exit for a stalled PTY to consume even one byte.
+  // Flush only after a failed drain and the last best-effort reset write.
+  if BlockingTeardownUnsafe and (OutputHandle >= 0) then
+    TCFlush(OutputHandle, TCOFLUSH);
+  {$ENDIF}
   CloseOutputDescriptor(OutputHandle);
   if OutputLockInitialized then
     DoneCriticalSection(OutputLock);

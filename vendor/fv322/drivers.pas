@@ -600,6 +600,7 @@ PROCEDURE ShowMouseCursor;
 CONST
    CheckSnow    : Boolean = False;                    { Compatability only }
    MouseEvents  : Boolean = False;                    { Mouse event state }
+   MouseDriverHandlesTracking : Boolean = False;       { Driver owns terminal mode writes }
    MouseReverse : Boolean = False;                    { Mouse reversed }
    HiResScreen  : Boolean = False;                    { Compatability only }
    CtrlBreakHit : Boolean = False;                    { Compatability only }
@@ -1364,7 +1365,8 @@ BEGIN
   If (ButtonCount <> 0) Then
      begin                   { Mouse is available }
       Mouse.InitMouse;                                 { Hook the mouse }
-      EnableTmuxMouse;                                  { tmux does not advertise xterm mouse }
+      if not MouseDriverHandlesTracking then
+        EnableTmuxMouse;
       { this is required by the use of HideCount variable }
      Mouse.ShowMouse;                                 { visible by default }
      { HideCount:=0;  }
