@@ -11,7 +11,7 @@ hold at once or the rule is worthless:
     nobody can discover does not exist, so each one has to appear in a menu
     row, on the status line, or in the help dialog.
 
-The pane runs `cat -vT`, which prints control bytes visibly: what the screen
+The pane runs `cat -vt`, which prints control bytes visibly: what the screen
 shows is exactly what the child process received, with no interpretation in
 between to argue about.
 """
@@ -72,7 +72,7 @@ c = stlib.Client(HOME, w=110, h=32)
 c.drain(2.5)
 
 # ---- half one: nothing is a superterm key without the prefix ---------------
-c.send(b'cat -vT\r', 1.5)
+c.send(b'cat -vt\r', 1.5)
 c.send(b'\r', 0.5)
 check('the pane is echoing control bytes', '^[' not in c.text())
 
@@ -146,7 +146,7 @@ check('Ctrl-Q End returns to the live end', 'LINE120' in c.text())
 
 # A doubled prefix is the escape hatch: one literal prefix byte to the pane.
 c.send(b'stty -ixon\r', 0.8)   # Ctrl-Q is XOFF; let it through to cat
-c.send(b'cat -vT\r', 1.2)
+c.send(b'cat -vt\r', 1.2)
 c.send(b'\x11\x11\r', 0.8)
 check('Ctrl-Q Ctrl-Q sends one literal prefix', '^Q' in c.text())
 c.send(b'\x03', 0.6)

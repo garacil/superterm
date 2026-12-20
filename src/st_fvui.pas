@@ -11065,7 +11065,8 @@ var
   p: TPid;
   i, n: integer;
   Buf: array[0..MAXREAD - 1] of byte;
-  Tick: cardinal;
+  // Keep the full Darwin clock when comparing with RemoteZoomSentTick.
+  Tick: QWord;
   RemoteEvent: TSessionEvent;
   PendingEvent: TEvent;
   SavedSuppress, SavedSettling: boolean;
@@ -11077,10 +11078,10 @@ var
   FullRedraw, LocalGestureActive: boolean;
   HostPaste: RawByteString;
   const
-    LastTitle: cardinal = 0;
-    LastRemoteRefresh: cardinal = 0;
-    LastSizeCheck: cardinal = 0;
-    LastLayoutSync: cardinal = 0;
+    LastTitle: QWord = 0;
+    LastRemoteRefresh: QWord = 0;
+    LastSizeCheck: QWord = 0;
+    LastLayoutSync: QWord = 0;
 
   procedure WaitForActivity(AMaxMs: LongInt);
   var
@@ -11460,7 +11461,7 @@ begin
     end;
     UpdateMemberNotices(GetTickCount64);
     if RemoteMode and RemoteZoomPending and
-       (Tick - RemoteZoomSentTick >= 2500) then
+       (Tick >= RemoteZoomSentTick + 2500) then
     begin
       if DebugActive then
         DebugLog('remote-zoom: acknowledgement timeout; proposal cancelled');

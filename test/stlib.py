@@ -1166,6 +1166,9 @@ class Client:
                 signal.signal(signal.SIGCHLD, signal.SIG_IGN)
                 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCHLD})
             os.execv(BIN, [BIN] + (args or []))
+        # On macOS pty.fork() can return an inheritable master. A later
+        # viewer must not keep this viewer's terminal open across exec.
+        os.set_inheritable(self.fd, False)
         if start_gate_fd is None:
             os.close(start_read)
         register_process(self.pid, 'superterm-client')
