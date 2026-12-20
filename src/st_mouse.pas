@@ -41,8 +41,10 @@ interface
 
 type
   TMouseOutputWriter = procedure(const S: AnsiString);
+{$IFDEF LINUX}
   // Paints, moves or removes the software pointer at a 0-based screen cell.
   TMousePointerPainter = procedure(AX, AY: LongInt; AVisible: Boolean);
+{$ENDIF}
 
 // True only when stdin is an actual GNU/Linux virtual console, where the
 // only possible mouse is GPM. TERM alone is not sufficient: it can be stale,
@@ -63,9 +65,11 @@ function MouseInputWaitHandle: LongInt;
 // callback out of the uses graph is essential: a st_mouse -> st_video ->
 // Drivers cycle would let Drivers probe the blocking RTL driver first.
 procedure InstallMouseOutputWriter(AWriter: TMouseOutputWriter);
+{$IFDEF LINUX}
 // The renderer's software pointer, installed the same way and for the same
 // reason. Only a GPM console uses it: there nothing else draws a pointer.
 procedure InstallMousePointerPainter(APainter: TMousePointerPainter);
+{$ENDIF}
 
 // Queue whatever GPM has delivered as mouse events. Non-blocking and cheap
 // when there is nothing; st_kbd calls it whenever its own queue runs dry.
@@ -90,8 +94,8 @@ procedure HostMouseOff;
 implementation
 
 uses
-  SysUtils, Mouse, Video, BaseUnix, Sockets, st_debug
-  {$IFDEF LINUX}, Linux{$ENDIF};
+  SysUtils, Mouse, Video
+  {$IFDEF LINUX}, BaseUnix, Sockets, st_debug, Linux{$ENDIF};
 
 {$IFDEF LINUX}
 type
@@ -144,8 +148,8 @@ var
   SysDriver: TMouseDriver;   // the RTL's: terminal emulators keep its Show/Hide/Get*
   OurDriver: TMouseDriver;
   MouseOutputWriter: TMouseOutputWriter = nil;
-  PointerPainter: TMousePointerPainter = nil;
   {$IFDEF LINUX}
+  PointerPainter: TMousePointerPainter = nil;
   GpmVt: LongInt = 0;        // console whose pointer this process follows
   GpmFd: cint = -1;          // this process's own connection to gpm
   GpmReleased: boolean = False;
@@ -168,10 +172,12 @@ begin
   MouseOutputWriter := AWriter;
 end;
 
+{$IFDEF LINUX}
 procedure InstallMousePointerPainter(APainter: TMousePointerPainter);
 begin
   PointerPainter := APainter;
 end;
+{$ENDIF}
 
 procedure WriteMouseControl(const S: AnsiString);
 begin

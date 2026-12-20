@@ -41,9 +41,11 @@ try:
     fpc = shutil.which('fpc')
     result = None
     if fpc:
+        # Match Makefile.in for Darwin's non-inlined RTL FillChar calls.
+        darwin_flags = ['-vm6058', '-k-w'] if sys.platform == 'darwin' else []
         result = subprocess.run([
             fpc, '-Mobjfpc', '-Sh', '-Sewnh', '-vewnh',
-            '-vm11030,11031', '-O4', '-Fu' + os.path.join(ROOT, 'src'),
+            '-vm11030,11031', *darwin_flags, '-O4', '-Fu' + os.path.join(ROOT, 'src'),
             '-FU' + build, '-FE' + build,
             '-o' + os.path.join(build, 'screen-ascii-probe'), PROBE_SOURCE,
         ], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

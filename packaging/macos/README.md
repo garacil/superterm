@@ -1,16 +1,14 @@
 # macOS packaging and release
 
-superterm runs natively on macOS from the same sources as GNU/Linux. There is no separate
-port and no macOS-only source tree: every darwin difference lives behind `{$IFDEF DARWIN}`
-in the shared files, and all of it is already merged into `main`.
+SuperTerm shares the Free Pascal sources for GNU/Linux and macOS. The
+5.2.16 macOS packages use the `macos-support` branch. It includes the
+session tabs from `v5.2.16` and limits the GPM pointer callback and its
+dependencies to GNU/Linux. On macOS, terminal mouse reports still use the
+shared input driver. See [DIFFERENCES.md](DIFFERENCES.md) for platform details.
 
-Written against superterm 5.2.2 on macOS 15.6 / Apple Silicon, FPC 3.2.4. The 5.2.9
-assets were built by this same procedure, unchanged, on macOS 26.3.1 / Apple Silicon
-with the same compiler.
+## Darwin compiler flags
 
-## What `macos-support` actually adds over `main`
-
-Twelve lines in `Makefile.in`, and nothing else:
+`Makefile.in` sets these flags on macOS:
 
 ```make
 ifeq ($(shell uname -s),Darwin)
@@ -23,11 +21,6 @@ endif
   is guarded rather than global. The generated code is identical either way.
 - `-k-w` passes `-w` to the linker, silencing the duplicate `-lc` warning FPC 3.2.4 hands
   to Xcode's ld64. GNU ld has no `-w`, hence the guard again.
-
-Everything else — the PTY, the mouse, the process helpers — is in `main`. **If you build
-`main` on a Mac it works**; you only get the build noise this block removes. That is the
-whole delta, and keeping it that small is the point: see `DIFFERENCES.md` for what the
-shared sources do differently on darwin and why.
 
 ## Build
 

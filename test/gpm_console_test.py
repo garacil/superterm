@@ -23,6 +23,10 @@ sys.path.insert(0, os.path.dirname(__file__))
 import stlib
 
 
+if not sys.platform.startswith('linux'):
+    print('GPM console: SKIP (requires the GNU/Linux console backend)')
+    sys.exit(0)
+
 VT = 7
 # wide enough to show the whole fixed logical desktop, as mouse_test does
 W, H = 381, 104

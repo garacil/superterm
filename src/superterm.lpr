@@ -292,7 +292,9 @@ begin
   // the renderer's pointer only now, before TApplication.Init starts the
   // selected mouse driver.
   InstallMouseOutputWriter(@st_video.WriteRaw);
+  {$IFDEF LINUX}
   InstallMousePointerPainter(@st_video.SetSoftPointer);
+  {$ENDIF}
   // custom keyboard driver: lone ESC works (timeout, not an Alt prefix)
   InstallSuperKeyboard;
   // save the console cursor position before touching the video
