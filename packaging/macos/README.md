@@ -1,10 +1,35 @@
 # macOS packaging and release
 
 SuperTerm shares the Free Pascal sources for GNU/Linux and macOS. The
-5.2.16 macOS packages use the `macos-support` branch. It includes the
-session tabs from `v5.2.16` and limits the GPM pointer callback and its
-dependencies to GNU/Linux. On macOS, terminal mouse reports still use the
-shared input driver. See [DIFFERENCES.md](DIFFERENCES.md) for platform details.
+5.2.18 macOS packages use the merge of `main` at `v5.2.18` into
+`macos-support`. They include independent profile launches and the earlier
+scrolling and reattachment improvements. Live server upgrades require
+GNU/Linux. See [DIFFERENCES.md](DIFFERENCES.md) for platform details.
+
+### Rebuilding 5.2.15 and 5.2.17
+
+Each package starts from its own release tag. The only source changes are
+the Darwin fixes already used in the 5.2.16 macOS packages. They keep GPM
+on GNU/Linux, retain the full clock for window restoration and prevent
+mouse tracking writes from blocking detach on a stalled terminal.
+
+Run from the repository root with a fresh temporary directory for each
+version. Set `version=5.2.17` for the other build. The separate test patch
+adapts the test environment to macOS and does not affect the binaries.
+
+```sh
+set -e
+version=5.2.15
+work=$(mktemp -d)
+git archive "v$version" | tar -xf - -C "$work"
+git diff -U1 a5430bf 68e3e4b -- src vendor > "$work/darwin.patch"
+git diff -U1 a5430bf 68e3e4b -- test > "$work/test.patch"
+( cd "$work" && git apply darwin.patch test.patch &&
+  ./packaging/macos/release.sh "$version" )
+```
+
+The two archives and their SHA-256 files are in
+`$work/packaging/macos/dist/`.
 
 ## Darwin compiler flags
 

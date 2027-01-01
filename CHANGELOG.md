@@ -29,7 +29,8 @@ See [live-upgrade operation](docs/LIVE_UPGRADE.md) and the
 revisions and the separate termination-fixture follow-up.
 
 This release publishes the GNU/Linux portable, Arch, Debian and RPM packages,
-each with a matching `.sha256` file. No macOS artifacts are included.
+plus arm64 and universal macOS tarballs from `macos-support`. Each download
+has a matching `.sha256` file. Live server upgrades require GNU/Linux.
 
 ## 5.2.17 - 2027-01
 

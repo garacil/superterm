@@ -1080,9 +1080,11 @@ units plus the project-specific wide-screen and tmux mouse fixes.
 Prebuilt x86_64 GNU/Linux packages for every release are on the
 [releases page](https://github.com/garacil/superterm/releases/latest): a
 portable tarball for x86_64 GNU/Linux with glibc 2.34 or newer, plus `.deb`,
-`.rpm` and Arch `.pkg.tar.zst`. Each file ships with its `.sha256`. Release
-5.2.18 publishes these GNU/Linux files only. Native macOS source support and
-the separate macOS packaging workflow remain available.
+`.rpm` and Arch `.pkg.tar.zst`. Each file ships with its `.sha256`. The
+[5.2.18 release](https://github.com/garacil/superterm/releases/tag/v5.2.18)
+also provides macOS tarballs for Apple Silicon (`arm64`) and for both Intel
+and Apple Silicon (`universal`). The binaries are signed ad hoc and have
+no Apple notarization. See the [macOS build notes](packaging/macos/README.md).
 
 To build from source instead, for a system install:
 
