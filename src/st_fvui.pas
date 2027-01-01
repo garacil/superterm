@@ -3567,8 +3567,12 @@ begin
     // A cmQuit posted here would be lost (TGroup.Execute sets EndState
     // to 0 when entering Run), so AbortRun is flagged and the main
     // program skips Run; no workspace is built
-    if AttachFailReason <> '' then
+    if AttachSocket <> '' then
+    begin
+      System.ExitCode := 3;
+      if AttachFailReason = '' then AttachFailReason := 'cannot restore session snapshot';
       WriteLn(StdErr, 'superterm: ', AttachFailReason);
+    end;
     SkipSave := True;
     AbortRun := True;
     Exit;
@@ -6615,6 +6619,17 @@ var
 begin
   Result := False;
   case E.Kind of
+    sekTabMeta:
+      begin
+        if (TabScreens >= 0) or not Remote.DecodeSnapshot(E.Data, TabSnapshot)
+          or (Length(TabSnapshot.TabNames) = 0) then Exit;
+        SessionTabs := TabSnapshot.TabNames;
+        ActiveTab := TabSnapshot.ActiveTab;
+        TabSnapshot := Default(TSessionSnapshot);
+        RebuildMenu;
+        if StatusLine <> nil then StatusLine^.DrawView;
+        if not Remote.AcknowledgeTab then Exit;
+      end;
     sekTabBegin:
       begin
         if (TabScreens >= 0) or not Remote.DecodeSnapshot(E.Data, TabSnapshot)
@@ -11069,6 +11084,7 @@ var
   Buf: array[0..MAXREAD - 1] of byte;
   Tick: cardinal;
   RemoteEvent: TSessionEvent;
+  HistoryBlock: TMemoryStream;
   PendingEvent: TEvent;
   SavedSuppress, SavedSettling: boolean;
   // bounded drain of the session socket, so a flooding pane cannot starve
@@ -11222,7 +11238,26 @@ begin
       begin
         Inc(Drained);
       case RemoteEvent.Kind of
-        sekTabBegin, sekTabScreen, sekTabReady:
+        sekHistory:
+          // Match the source at snapshot time, even if a pane has moved
+          // since READY. A closed or reset pane no longer owns this token.
+          if (RemoteEvent.Pane >= 0) and (RemoteEvent.Pane < MAX_PANES) then
+            for I := 0 to Lay.PaneCount - 1 do
+              if (Scr[I] <> nil) and
+                 (Scr[I].HistorySource = RemoteEvent.Pane + 1) then
+              begin
+                HistoryBlock := TMemoryStream.Create;
+                try
+                  if Length(RemoteEvent.Data) > 0 then
+                    HistoryBlock.WriteBuffer(RemoteEvent.Data[0], Length(RemoteEvent.Data));
+                  HistoryBlock.Position := 0;
+                  if Scr[I].PrependHistory(HistoryBlock) then Touched[I] := True;
+                finally
+                  HistoryBlock.Free;
+                end;
+                Break;
+              end;
+        sekTabMeta, sekTabBegin, sekTabScreen, sekTabReady:
           begin
             if not ReceiveTab(RemoteEvent) then
             begin

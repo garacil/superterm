@@ -321,6 +321,15 @@ the profile creates a different ID.
    The optional session tail carries the active index, count and ordered
    names. `TSuperApp.ReceiveTab` collects screens in order before replacing
    the old views. An empty tab goes straight to `FRAME_READY`.
+   Viewers advertising `ATTACH_CAP_STREAM` (4) get the current grids first.
+   `FRAME_HISTORY` (47) then sends rows newest first, alternating panes
+   when the socket is writable and live output has drained. Each row begins
+   with a signed 32-bit cell count. A negative count encodes a uniform row
+   as a template cell and one byte per glyph. Other rows carry full cells.
+   Pane numbers refer to the snapshot. Clearing history discards later blocks
+   from that snapshot. Older viewers receive the original complete screens.
+   Renaming or moving the selected tab uses `FRAME_TAB_META` (48) with the
+   session metadata alone when the viewer supports this capability.
 4. **Acknowledgement.** Each viewer sends `FRAME_TAB_ACK` (45) with the
    installed revision. Until it matches `TabPending`, the server ignores
    that viewer's input and pane changes. This prevents a delayed keystroke

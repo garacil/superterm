@@ -93,6 +93,8 @@ const
 
   FRAME_TAB = 44;          // operation in pane, name or index in data
   FRAME_TAB_ACK = 45;      // viewer has installed this desktop revision
+  FRAME_HISTORY = 47;       // deferred immutable rows, newest to oldest
+  FRAME_TAB_META = 48;      // FRAME_SESSION payload, same panels and screens
   FRAME_CTL_TABS = 46;     // all desktops as a profile, without screen data
   TAB_CREATE = 1;
   TAB_SELECT = 2;
@@ -186,6 +188,7 @@ const
   //     metadata and never propose geometry. The existing Minimized geometry
   //     byte carries stable icon slot + 1 (zero still means restored).
   ATTACH_PROTO_VER = 16;
+  ATTACH_CAP_STREAM = 4;   // READY before scrollback, metadata-only tab edits
   ATTACH_CAP_TABS = 2;     // accepts replacement snapshots on a live connection
   ATTACH_CAP_EVENTS = 1;   // bit0 of Caps: understands events 26+
 
@@ -334,7 +337,7 @@ type
   TSessionEventKind = (sekOutput, sekExit, sekError, sekLost,
     sekLayoutEv, sekLayoutPeerEv, sekKillPaneEv, sekNewPaneEv, sekResizeEv, sekTitleEv,
     sekFocusEv, sekHostSummaryEv, sekLayoutPreviewEv, sekShutdown,
-    sekSessionRenamedEv, sekTabBegin, sekTabScreen, sekTabReady, sekIgnore);
+    sekSessionRenamedEv, sekHistory, sekTabMeta, sekTabBegin, sekTabScreen, sekTabReady, sekIgnore);
 
   TSessionEvent = record
     Kind: TSessionEventKind;
@@ -684,6 +687,9 @@ type
     // output is queued behind it and the regular 8 MB cap resumes once this
     // prefix has drained.
     SnapshotPending: QWord;
+    History: array[0..MAX_PANES - 1] of TGridArray;
+    HistoryLeft: array[0..MAX_PANES - 1] of integer;
+    HistoryPane, HistorySources: integer;
     LastProgress: QWord;     // last tick with bytes accepted by its socket
     WriteUsed: integer;      // bytes sent during the current reactor turn
     FramesUsed: integer;     // frames handled during the current reactor turn
@@ -880,7 +886,8 @@ type
       const Data: TByteArray): boolean;
     function SendFrameToIdx(AIdx: integer; AKind: byte; APane: integer;
       const Buffer; ASize: integer): boolean;
-    function SendSnapshot(AIdx: integer): boolean;
+    function SendSnapshot(AIdx: integer; MetadataOnly: boolean = False): boolean;
+    procedure PumpHistory(AIdx: integer);
     procedure Broadcast(AKind: byte; APane: integer; const Buffer;
       ASize: integer; ANeedCaps: boolean; AExcept: integer);
     procedure FlushClient(AIdx: integer);
@@ -2575,6 +2582,8 @@ begin
         if DecodeLayoutPreviewBlob(AData, Preview) then
           AEvent.Kind := sekLayoutPreviewEv;
       end;
+    FRAME_HISTORY: AEvent.Kind := sekHistory;
+    FRAME_TAB_META: AEvent.Kind := sekTabMeta;
     FRAME_SESSION: AEvent.Kind := sekTabBegin;
     FRAME_SCREEN: AEvent.Kind := sekTabScreen;
     FRAME_READY: AEvent.Kind := sekTabReady;
@@ -2918,7 +2927,7 @@ begin
   Move(L, Data[SizeOf(Longint)], SizeOf(L));
   L := AHostH;
   Move(L, Data[2 * SizeOf(Longint)], SizeOf(L));
-  L := ATTACH_CAP_EVENTS or ATTACH_CAP_TABS;
+  L := ATTACH_CAP_EVENTS or ATTACH_CAP_TABS or ATTACH_CAP_STREAM;
   Move(L, Data[3 * SizeOf(Longint)], SizeOf(L));
   // tail 2: the chain of sessions this client runs inside of (empty from a
   // real terminal). An older daemon reads the four numbers and ignores it.
@@ -2947,7 +2956,10 @@ begin
   begin
     if not ReadFrameFromTimed(FSocket, Kind, Pane, Data, Deadline) then
     begin
-      FAttachError := 'session screen snapshot timed out';
+      if DeadlinePollMs(Deadline) <= 0 then
+        FAttachError := 'session screen snapshot timed out'
+      else
+        FAttachError := 'session closed during screen snapshot (incomplete or oversized frame)';
       CloseSocket;
       Exit;
     end;
@@ -2959,7 +2971,7 @@ begin
       CloseSocket;
       Exit;
     end;
-    Snapshot.Panes[I].ScreenData := Copy(Data, 0, Length(Data));
+    Snapshot.Panes[I].ScreenData := Data;
   end;
   if not ReadFrameFromTimed(FSocket, Kind, Pane, Data, Deadline) or
      (Kind <> FRAME_READY) then
@@ -5198,12 +5210,50 @@ begin
   end;
 end;
 
-function TDetachedSession.SendSnapshot(AIdx: integer): boolean;
+// Only prepare a block when the socket can progress and earlier output has
+// drained. Row arrays are immutable after being inserted into the ring. A
+// replacement snapshot drops unsent references and ordered frames already
+// sent can only reach the old desktop. Round-robin across history sources.
+procedure TDetachedSession.PumpHistory(AIdx: integer);
+var
+  C: ^TClientConn;
+  I, Slots, Cells: integer;
+  M: TMemoryStream;
+begin
+  C := @FClients[AIdx];
+  if (C^.HistorySources = 0) or (C^.OutBuf <> '') or (C^.Fd < 0) then Exit;
+  repeat
+    I := C^.HistoryPane;
+    C^.HistoryPane := (I + 1) mod MAX_PANES;
+  until C^.HistoryLeft[I] > 0;
+  M := TMemoryStream.Create;
+  try
+    Cells := 0;
+    repeat
+      Dec(C^.HistoryLeft[I]);
+      Slots := C^.HistoryLeft[I];
+      Inc(Cells, 1 + Length(C^.History[I][Slots]));
+      TScreen.WriteHistoryRow(M, C^.History[I][Slots]);
+      C^.History[I][Slots] := nil;
+    until (Slots = 0) or (M.Size >= 64 * 1024) or (Cells >= 32768);
+    if Slots = 0 then
+    begin
+      C^.History[I] := nil;
+      Dec(C^.HistorySources);
+    end;
+    SendFrameToIdx(AIdx, FRAME_HISTORY, I, M.Memory^, M.Size);
+  finally
+    M.Free;
+  end;
+end;
+
+function TDetachedSession.SendSnapshot(AIdx: integer; MetadataOnly: boolean): boolean;
 var
   Meta, ScreenData: TMemoryStream;
   Data: TByteArray;
   I: integer;
   Nodes: string;
+  Token: integer;
   GeomCnt, MinHostW, MinHostH, MatchFlag: Longint;
   LockedPanes: LongWord;
   HostSizesMatch: boolean;
@@ -5333,17 +5383,37 @@ begin
       Meta.Position := 0;
       Meta.ReadBuffer(Data[0], Meta.Size);
     end;
+    if MetadataOnly and ((FClients[AIdx].Caps and ATTACH_CAP_STREAM) <> 0) then
+      Exit(QueueSnapshotFrame(FRAME_TAB_META, -1, Data));
     if not QueueSnapshotFrame(FRAME_SESSION, -1, Data) then
       Exit;
   finally
     Meta.Free;
+  end;
+  FClients[AIdx].HistorySources := 0;
+  FClients[AIdx].HistoryPane := 0;
+  for I := 0 to MAX_PANES - 1 do
+  begin
+    FClients[AIdx].History[I] := nil;
+    FClients[AIdx].HistoryLeft[I] := 0;
   end;
   for I := 0 to FPaneCount - 1 do
   begin
     ScreenData := TMemoryStream.Create;
     try
       if FScreens[I] <> nil then
-        FScreens[I].SaveToStream(ScreenData);
+      begin
+        Token := 0;
+        if ((FClients[AIdx].Caps and ATTACH_CAP_STREAM) <> 0) and
+           (FScreens[I].HistoryRows > 0) then
+        begin
+          Token := I + 1;
+          FClients[AIdx].History[I] := FScreens[I].SnapshotRows;
+          FClients[AIdx].HistoryLeft[I] := Length(FClients[AIdx].History[I]);
+          Inc(FClients[AIdx].HistorySources);
+        end;
+        FScreens[I].SaveToStream(ScreenData, Token);
+      end;
       SetLength(Data, ScreenData.Size);
       if ScreenData.Size > 0 then
       begin
@@ -6513,7 +6583,7 @@ begin
       if (FClients[I].Fd >= 0) and FClients[I].Ready then
       begin
         FClients[I].TabPending := FRevision;
-        if not SendSnapshot(I) then DropClient(I);
+        if not SendSnapshot(I, Op in [TAB_RENAME, TAB_LEFT, TAB_RIGHT]) then DropClient(I);
       end;
   finally
     StartPaneWorkers;
@@ -8697,7 +8767,7 @@ begin
                 (not ClientFrameBuffered(I)) and
                 (FCommandCount < COMMAND_QUEUE_SLOTS) and
                 (FCommandBytes < COMMAND_QUEUE_BYTE_LIMIT),
-              FClients[I].OutBuf <> '');
+              (FClients[I].OutBuf <> '') or (FClients[I].HistorySources > 0));
         if FWorkerCount = 0 then
           for I := 0 to FPaneCount - 1 do
             if (FPanes[I] <> nil) and FPanes[I].Alive and
@@ -8827,7 +8897,10 @@ begin
                     DispatchClientBuffer(Ev.Index);
                 end;
                 if (FClients[Ev.Index].Fd = EventFd) and Ev.Writable then
+                begin
                   FlushClient(Ev.Index);
+                  if FClients[Ev.Index].Fd = EventFd then PumpHistory(Ev.Index);
+                end;
                 if (FClients[Ev.Index].Fd = EventFd) and
                    (Ev.Error or (Ev.Hangup and not Ev.Readable)) then
                 begin
