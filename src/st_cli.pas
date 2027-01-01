@@ -52,6 +52,8 @@ function FetchList(const ASocket: string; WithPanes: boolean;
 
 implementation
 
+uses BaseUnix, st_screen;
+
 var
   CliArgs: array of string;
 
@@ -109,6 +111,37 @@ end;
 function IsFlag(const S: string): boolean;
 begin
   Result := (S <> '') and (S[1] = '-') and (S <> '-');
+end;
+
+// Only long switches share the bilingual command normalization. A bare
+// word is a target or payload even when it happens to be an option name.
+function OptionToken(const S: string): string;
+begin
+  Result := '';
+  if (Length(S) = 2) and (S[1] = '-') then
+    Result := S[2]
+  else if (Length(S) > 3) and (Copy(S, 1, 2) = '--') and (S[3] <> '-') then
+    Result := NormToken(S);
+end;
+
+// Format counts bytes in an AnsiString. Pad by the same display widths
+// that the pane uses, including wide glyphs and combining marks.
+function ListField(const S: string; Limit: integer): string;
+var
+  I, J, W: integer;
+begin
+  I := 1;
+  while I <= Length(S) do
+  begin
+    J := I + 1;
+    while (J <= Length(S)) and ((Ord(S[J]) and $C0) = $80) do Inc(J);
+    if J = I + 1 then W := 1
+    else W := TScreen.CellWidth(Copy(S, I, J - I));
+    if W > Limit then Break;
+    Dec(Limit, W);
+    I := J;
+  end;
+  Result := Copy(S, 1, I-1) + StringOfChar(' ', Limit);
 end;
 
 procedure ErrLn(const S: string);
@@ -193,6 +226,22 @@ begin
   for i := 1 to Length(S) do
     if not (S[i] in ['0'..'9']) then
       Exit(False);
+end;
+
+// Val on a 64-bit target may narrow a parsed integer before reporting
+// success. Check each decimal step before it can overflow a wire Longint.
+function DecimalValue(const S: string): Longint;
+var
+  I, D: integer;
+begin
+  if S = '' then Exit(-1);
+  Result := 0;
+  for I := 1 to Length(S) do
+  begin
+    D := Ord(S[I]) - Ord('0');
+    if (D < 0) or (D > 9) or (Result > (High(Longint) - D) div 10) then Exit(-1);
+    Result := Result * 10 + D;
+  end;
 end;
 
 // resolves the session name: exact -> sanitized -> case-insensitive ->
@@ -437,6 +486,12 @@ begin
       'superterm: no se puede conectar con la sesion ''%s'''), [ASession]));
     Exit(3);
   end;
+  if L.PaneCount = 0 then
+  begin
+    ErrLn(T('superterm: the selected tab is empty',
+      'superterm: la pestana seleccionada esta vacia'));
+    Exit(1);
+  end;
   if ASpec = '' then
   begin
     APane := L.Focused;
@@ -446,7 +501,7 @@ begin
   end;
   if AllDigits(ASpec) then
   begin
-    APane := StrToIntDef(ASpec, 0) - 1;
+    APane := DecimalValue(ASpec) - 1;
     if (APane < 0) or (APane >= L.PaneCount) then
     begin
       ErrLn(Format(T('superterm: session ''%s'' has no pane %s (valid: 1..%d)',
@@ -509,7 +564,7 @@ begin
   if N = 'ins' then Exit(#27'[2~');
   if (N = 'del') or (N = 'supr') then Exit(#27'[3~');
   if (Length(N) >= 2) and (N[1] = 'f') and AllDigits(Copy(N, 2, MaxInt)) then
-    case StrToIntDef(Copy(N, 2, MaxInt), 0) of
+    case DecimalValue(Copy(N, 2, MaxInt)) of
       1: Exit(#27'OP');
       2: Exit(#27'OQ');
       3: Exit(#27'OR');
@@ -629,9 +684,9 @@ begin
     if L.Panes[i].Minimized then Flags := Flags + 'M';
     if L.Panes[i].Zoomed then Flags := Flags + 'Z';
     if not L.Panes[i].Alive then Flags := Flags + '!';
-    WriteLn(Format('%-5d %-22s %-8s %-20s %-16s %4dx%-3d %6d  %s',
-      [i + 1, Copy(Trim(L.Panes[i].Title), 1, 22), TypeS,
-       Copy(Target, 1, 20), Copy(L.Panes[i].Cmd, 1, 16),
+    WriteLn(Format('%-5d %s %-8s %s %s %4dx%-3d %6d  %s',
+      [i + 1, ListField(Trim(L.Panes[i].Title), 22), TypeS,
+       ListField(Target, 20), ListField(L.Panes[i].Cmd, 16),
        L.Panes[i].Cols, L.Panes[i].Rows, L.Panes[i].Hist, Flags]));
   end;
   Exit(0);
@@ -640,7 +695,7 @@ end;
 function CmdSend(const AArgs: array of string): integer;
 var
   i, rc, Pane: integer;
-  NoEnter, TargetSeen, TextStarted: boolean;
+  NoEnter, TargetSeen, TextStarted, Literal: boolean;
   TargetSpec, Ses, PaneSpec: string;
   Text: RawByteString;
   Keys: RawByteString;
@@ -651,6 +706,7 @@ var
   Buf: array[0..4095] of byte;
   N: integer;
 begin
+  Literal := False;
   NoEnter := False;
   TargetSeen := False;
   TextStarted := False;
@@ -666,11 +722,12 @@ begin
     begin
       if AArgs[i] = '--' then
       begin
+        Literal := True;
         TextStarted := True;
         Inc(i);
         continue;
       end;
-      case NormToken(AArgs[i]) of
+      case OptionToken(AArgs[i]) of
         'n', 'noenter', 'no-enter', 'sinintro', 'sin-intro':
           begin
             NoEnter := True;
@@ -699,7 +756,7 @@ begin
       end;
       if IsFlag(AArgs[i]) then
       begin
-        if TargetSeen then
+        if TargetSeen and (AArgs[i] <> '-K') and (AArgs[i] <> '-N') then
         begin
           // unknown option after the target: the literal text begins
           TextStarted := True;
@@ -738,7 +795,7 @@ begin
   rc := ResolvePane(Info.SocketPath, Info.Name, PaneSpec, Pane);
   if rc <> 0 then
     Exit(rc);
-  if Text = '-' then
+  if (Text = '-') and not Literal then
   begin
     // raw stdin, no Enter
     Text := '';
@@ -788,7 +845,12 @@ var
   Info: TSessionInfo;
   G: TTextGrab;
   Payload: TByteArray;
-  FS: TStream;
+  Temp: string;
+  Fd: cint;
+  St: Stat;
+  IsRegular, Exists: boolean;
+  Link: string;
+  Hops: integer;
 begin
   Mode := CAPTURE_VISIBLE;
   NLines := 0;
@@ -797,19 +859,19 @@ begin
   i := 0;
   while i <= High(AArgs) do
   begin
-    case NormToken(AArgs[i]) of
-      'h', 'history', 'historico':
+    case OptionToken(AArgs[i]) of
+      'H', 'history', 'historico':
         Mode := CAPTURE_ALL;
       'l', 'lines', 'lineas':
         begin
-          if (i = High(AArgs)) or (not AllDigits(AArgs[i + 1])) then
+          if (i = High(AArgs)) or (DecimalValue(AArgs[i + 1]) < 0) then
           begin
             ErrLn(T('superterm: --lines needs a number',
               'superterm: --lineas necesita un numero'));
             Exit(2);
           end;
           Mode := CAPTURE_LAST_N;
-          NLines := StrToIntDef(AArgs[i + 1], 0);
+          NLines := DecimalValue(AArgs[i + 1]);
           Inc(i);
         end;
       'o', 'output', 'salida':
@@ -860,27 +922,80 @@ begin
   Move(Mode, Payload[0], SizeOf(Longint));
   Move(NLines, Payload[SizeOf(Longint)], SizeOf(Longint));
   G := TTextGrab.Create;
-  FS := nil;
+  Fd := -1;
+  Temp := '';
+  rc := 0;
   try
-    if OutFile <> '' then
-    begin
-      FS := TFileStream.Create(OutFile, fmCreate);
-      G.Sink := FS;
-    end
-    else
-      G.Sink := THandleStream.Create(StdOutputHandle);
-    rc := 0;
-    if not CtlStream(Info.SocketPath, FRAME_CTL_CAPTURE, Pane, Payload,
-      @G.OnData) then
-    begin
-      ErrLn(Format(T('superterm: cannot capture from session ''%s''',
-        'superterm: no se puede capturar de la sesion ''%s'''), [Info.Name]));
-      rc := 3;
+    try
+      if OutFile = '' then
+        G.Sink := THandleStream.Create(StdOutputHandle)
+      else
+      begin
+        St := Default(Stat);
+        // Preserve the link itself when publishing an atomic capture.
+        Hops := 0;
+        repeat
+          Exists := FpLStat(RawByteString(OutFile), St) = 0;
+          if not Exists and (FpGetErrNo <> ESysENOENT) then RaiseLastOSError;
+          if not Exists or not FpS_ISLNK(St.st_mode) then Break;
+          Inc(Hops);
+          if Hops > 40 then
+            raise EInOutError.Create(T('too many symbolic links', 'demasiados enlaces simbolicos'));
+          Link := FpReadLink(RawByteString(OutFile));
+          if Link = '' then RaiseLastOSError;
+          if Link[1] <> '/' then Link := ExtractFilePath(OutFile) + Link;
+          OutFile := Link;
+        until False;
+        IsRegular := not Exists or FpS_ISREG(St.st_mode);
+        if IsRegular then
+        begin
+          // Do not truncate the old file before a complete FRAME_CTL_END.
+          if Exists and (FpAccess(PChar(OutFile), W_OK) <> 0) then RaiseLastOSError;
+          Temp := OutFile + '.tmp.' + IntToStr(FpGetPid);
+          Fd := FpOpen(RawByteString(Temp), O_WRONLY or O_CREAT or O_EXCL, &600);
+          if Fd < 0 then
+          begin
+            Temp := '';
+            RaiseLastOSError;
+          end;
+          G.Sink := THandleStream.Create(Fd);
+        end
+        else
+        begin
+          // Stream to devices and pipes without attempting to replace them.
+          G.Sink := TFileStream.Create(OutFile, fmOpenWrite);
+        end;
+      end;
+      if not CtlStream(Info.SocketPath, FRAME_CTL_CAPTURE, Pane, Payload,
+        @G.OnData) then
+      begin
+        ErrLn(Format(T('superterm: cannot capture from session ''%s''',
+          'superterm: no se puede capturar de la sesion ''%s'''), [Info.Name]));
+        rc := 3;
+      end
+      else if Fd >= 0 then
+      begin
+        FreeAndNil(G.Sink);
+        rc := FpClose(Fd);
+        Fd := -1;
+        if rc <> 0 then RaiseLastOSError;
+        if Exists and (FpChmod(RawByteString(Temp), St.st_mode and &777) <> 0) then
+          RaiseLastOSError;
+        if not RenameFile(Temp, OutFile) then RaiseLastOSError;
+        Temp := '';
+      end;
+    except
+      on E: Exception do
+      begin
+        ErrLn('superterm: capture ' + OutFile + ': ' + E.Message);
+        rc := 1;
+      end;
     end;
   finally
-    if G.Sink <> nil then
-      G.Sink.Free;
+    G.Sink.Free;
     G.Free;
+    if Fd >= 0 then FpClose(Fd);
+    if Temp <> '' then DeleteFile(Temp);
   end;
   Exit(rc);
 end;
@@ -1039,12 +1154,12 @@ begin
   CmdS := '';
   CwdS := '';
   TitleS := '';
-  DirB := 0;   // down by default
+  DirB := 1;   // sdH stacks the new pane below
   Spec := '';
   i := 0;
   while i <= High(AArgs) do
   begin
-    case NormToken(AArgs[i]) of
+    case OptionToken(AArgs[i]) of
       'c', 'class', 'clase':
         begin
           if i = High(AArgs) then Exit(2);
@@ -1069,8 +1184,8 @@ begin
           TitleS := AArgs[i + 1];
           Inc(i);
         end;
-      'd', 'down', 'abajo': DirB := 0;
-      'r', 'right', 'derecha': DirB := 1;
+      'd', 'down', 'abajo': DirB := 1;
+      'r', 'right', 'derecha': DirB := 0;
     else
       if IsFlag(AArgs[i]) then
       begin
@@ -1230,8 +1345,13 @@ begin
       'superterm: uso: tamano DESTINO COLSxFILAS  (ej. 100x30)'));
     Exit(2);
   end;
-  Cols := StrToIntDef(Copy(Size, 1, XPos - 1), 0);
-  Rows := StrToIntDef(Copy(Size, XPos + 1, MaxInt), 0);
+  Cols := DecimalValue(Copy(Size, 1, XPos - 1));
+  Rows := DecimalValue(Copy(Size, XPos + 1, MaxInt));
+  if (Cols < 4) or (Cols > 1000) or (Rows < 2) or (Rows > 500) then
+  begin
+    ErrLn(T('superterm: bad size', 'superterm: tamano invalido'));
+    Exit(2);
+  end;
   SplitTargetSpec(Spec, Ses, PaneSpec);
   rc := ResolveSession(Ses, True, Info);
   if rc <> 0 then

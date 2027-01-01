@@ -794,6 +794,7 @@ type
     FPidIdentity: string;
     FName: string;
     FProfile: string;
+    FCreated: string;
     FListener: cint;
     // Set only after the listener exists and the child hook has relinquished
     // the inherited UI. Before that edge, destructor must not touch objects
@@ -3599,6 +3600,7 @@ begin
   // operation below which can raise (RTLEventCreate, LoadConfig or pipe).
   FName := SanitizeSessionName(AName);
   FProfile := AProfile;
+  FCreated := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now);
   FSocketPath := SessionSocketPathFor(FName);
   FMetaPath := SessionMetaPathFor(FName);
   // Cache this while the daemon is unquestionably the current process.  All
@@ -8323,8 +8325,7 @@ begin
       Ini.WriteInteger('session', 'threads', 1 + FWorkerCount);
       Ini.WriteString('session', 'multithread',
         MultiThreadCode(FConfiguredThreads));
-      Ini.WriteString('session', 'created',
-        FormatDateTime('yyyy-mm-dd hh:nn:ss', Now));
+      Ini.WriteString('session', 'created', FCreated);
       // the identity the panes carry in SUPERTERM_SESSION_CHAIN
       Ini.WriteString('session', 'id', PaneSessionId);
       Ini.WriteString('session', 'client_chains', ClientChainsUnion);

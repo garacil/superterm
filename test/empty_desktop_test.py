@@ -268,6 +268,13 @@ check('baseline title reaches both clients', wait_for(
 check('Panes menu can close the last pane', close_last_pane(a))
 wait_empty('both clients apply the empty desktop', (a, b))
 check('empty desktop keeps both clients alive', a.alive() and b.alive())
+destination = HOME + '/capture.txt'
+with open(destination, 'w') as f:
+    f.write('PREVIO')
+capture = run_cli(['capture', SESSION, '-o', destination], HOME)
+with open(destination) as f:
+    check('capture on an empty desktop preserves prior data',
+          capture.returncode != 0 and f.read() == 'PREVIO')
 check('closed title disappears everywhere',
       'BEFORE_ZERO' not in a.text() and 'BEFORE_ZERO' not in b.text())
 
