@@ -60,6 +60,10 @@ type
     TitleCmd: string;   // command in progress (for title/session)
     TitleCwd: string;   // current cwd
     TitleArgs: TStringArray;
+    // Per-window profile overrides move with the PTY, including when a
+    // desktop is parked or panes are reindexed. Class secrets stay separate.
+    ProfileCmd, ProfileConnect, ProfilePostConnect: string;
+    procedure RememberConnection(const AClass, ACmd, AConnect, APost: string);
     constructor Create;
     destructor Destroy; override;
     property Master: cint read FMaster;
@@ -335,6 +339,18 @@ end;
 function TPty.GetAlive: boolean;
 begin
   Result := FAlive;
+end;
+
+procedure TPty.RememberConnection(const AClass, ACmd, AConnect, APost: string);
+begin
+  // An ordinary completed local command should not be replayed on save.
+  // Keep the original SSH recipe even if the transport has since exited
+  // and the supervising shell is already back at its prompt.
+  if (AClass = '') and (AConnect = '') and
+     (ExtractFileName(FirstWordOf(ACmd)) <> 'ssh') then Exit;
+  ProfileCmd := ACmd;
+  ProfileConnect := AConnect;
+  ProfilePostConnect := APost;
 end;
 
 function BuildEnv(const AExtra: string): PPAnsiChar;

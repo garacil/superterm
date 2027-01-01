@@ -96,7 +96,18 @@ superterm kill SESSION           terminate a session and its programs
 superterm rename-session SESSION NEW_NAME
                                  rename a live session
 superterm --session NAME         name the session created at launch
+superterm --profile PROFILE [--session NAME]
+                                 create a separate session from a profile
 ```
+
+For example, `superterm --profile fleet --session review` opens a new
+workspace without the startup picker. It leaves existing sessions and the
+default profile alone. An explicit session name must be free. Omit it for an
+automatically chosen name. Missing or disabled profiles fail before launch.
+Each saved SSH window starts its own connection and uses its own command.
+To rejoin an existing remote SuperTerm workspace, save the full command,
+for example `ssh -t host superterm attach build`, or specify
+`postconnect=superterm attach build` on a pane of an SSH class.
 
 ### Upgrade a running server on GNU/Linux
 
@@ -351,7 +362,17 @@ superterm matar SESION           termina una sesión y sus programas
 superterm renombrar-sesion SESION NOMBRE
                                  renombra una sesión viva
 superterm --sesion NOMBRE        nombra la sesión creada al arrancar
+superterm --perfil PERFIL [--sesion NOMBRE]
+                                 crea otra sesión desde un perfil
 ```
+
+Por ejemplo, `superterm --perfil flota --sesion revision` abre otra sesión
+sin pasar por el selector ni cambiar el perfil predeterminado. Si omites el
+nombre, el programa elige uno libre. Rechaza los nombres ocupados y los
+perfiles inexistentes o desactivados. Cada ventana SSH inicia una conexión.
+Para volver a un SuperTerm remoto concreto, guarda la orden completa, por
+ejemplo `ssh -t equipo superterm attach trabajo`, o usa
+`postconnect=superterm attach trabajo` en la ventana de una clase SSH.
 
 Instala el ejecutable nuevo mediante sustitución atómica en la misma ruta.
 Ejecuta `superterm actualizar trabajo` con el nombre exacto de la sesión.

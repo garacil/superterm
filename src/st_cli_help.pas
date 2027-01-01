@@ -145,6 +145,8 @@ begin
   H(ALanguage, '  superterm', '  superterm');
   H(ALanguage, '  superterm --session NAME',
     '  superterm --sesion NOMBRE');
+  H(ALanguage, '  superterm --profile PROFILE [--session NAME]',
+    '  superterm --perfil PERFIL [--sesion NOMBRE]');
   H(ALanguage, '  superterm attach [SESSION]',
     '  superterm conectar [SESION]');
   H(ALanguage, '  superterm --attach [SESSION]',
@@ -162,6 +164,9 @@ begin
   H(ALanguage,
     '  --session NAME, --sesion NOMBRE  name the session created at launch',
     '  --session NAME, --sesion NOMBRE  nombra la sesion creada al arrancar');
+  H(ALanguage,
+    '  --profile PROFILE, --perfil PERFIL  open a new session from a profile',
+    '  --profile PROFILE, --perfil PERFIL  nueva sesion desde un perfil');
   H(ALanguage,
     '  --attach [SESSION]                legacy spelling of attach',
     '  --attach [SESION]                 forma historica de conectar');
@@ -200,6 +205,9 @@ begin
   H(ALanguage,
     '  Attach never reshapes the desktop; Detach leaves panes/processes live.',
     '  Conectar no remodela el escritorio; Detach conserva paneles/procesos.');
+  H(ALanguage,
+    '  --profile skips the picker. An explicit session name must be free.',
+    '  --perfil omite el selector. El nombre de sesion debe estar libre.');
   Blank;
   H(ALanguage, 'EXAMPLES', 'EJEMPLOS');
   H(ALanguage, '  superterm --session incident-42',
@@ -1651,7 +1659,7 @@ begin
   case ANormalizedTopic of
     '', 'help', 'ayuda', 'index', 'indice', 'topics', 'temas':
       PrintCliHelpIndex(ALanguage);
-    'startup', 'start', 'run', 'inicio', 'arranque':
+    'startup', 'start', 'run', 'inicio', 'arranque', 'profile', 'perfil':
       HelpStartup(ALanguage);
     'targets', 'target', 'destinos', 'destino':
       HelpTargets(ALanguage);

@@ -52,7 +52,7 @@ function FetchList(const ASocket: string; WithPanes: boolean;
 
 implementation
 
-uses BaseUnix, st_screen;
+uses BaseUnix, st_screen, st_profiles;
 
 var
   CliArgs: array of string;
@@ -1549,6 +1549,66 @@ begin
   end;
 end;
 
+// --profile creates a separate session even with a running workspace.
+// Validate the full grammar before any TUI or launch side effects.
+function ProfileStartup(out Code: integer): boolean;
+var
+  I, Idx: integer;
+  Profiles: TProfileArray;
+  Opt: string;
+begin
+  Result := True;
+  Code := 2;
+  if ((Length(CliArgs) = 2) and IsHelpOption(CliArgs[1])) or
+     ((Length(CliArgs) = 3) and not IsFlag(CliArgs[1]) and
+       IsHelpOption(CliArgs[2])) then
+  begin
+    ShowHelpTopic('startup', Code);
+    Exit;
+  end;
+  I := 0;
+  while I + 1 < Length(CliArgs) do
+  begin
+    Opt := OptionToken(CliArgs[I]);
+    if IsFlag(CliArgs[I+1]) or (Trim(CliArgs[I+1]) = '') then Break;
+    if ((Opt = 'profile') or (Opt = 'perfil')) and (CliProfileName = '') then
+      CliProfileName := CliArgs[I+1]
+    else if ((Opt = 'session') or (Opt = 'sesion')) and (CliSessionName = '') then
+      CliSessionName := CliArgs[I+1]
+    else Break;
+    Inc(I, 2);
+  end;
+  if (I <> Length(CliArgs)) or not ValidProfileName(CliProfileName) then
+  begin
+    ErrLn(T('superterm: usage: --profile PROFILE [--session NAME]',
+      'superterm: uso: --perfil PERFIL [--sesion NOMBRE]'));
+    Exit;
+  end;
+  Code := 1;
+  LoadProfiles(ConfigFile, SystemConfigFile, Profiles);
+  Idx := FindProfileByName(Profiles, CliProfileName);
+  if (Idx < 0) or not Profiles[Idx].Enabled then
+  begin
+    ErrLn(T('superterm: missing or disabled profile: ',
+      'superterm: perfil inexistente o desactivado: ') + CliProfileName);
+    Exit;
+  end;
+  if (CliSessionName <> '') and
+     SessionIsLive(SessionSocketPathFor(SanitizeSessionName(CliSessionName))) then
+  begin
+    ErrLn(T('superterm: session already exists: ',
+      'superterm: la sesion ya existe: ') + CliSessionName);
+    Exit;
+  end;
+  Code := 0;
+  Result := False;
+end;
+
+function IsProfileOption(const Arg: string): boolean;
+begin
+  Result := (OptionToken(Arg) = 'profile') or (OptionToken(Arg) = 'perfil');
+end;
+
 function RunCli(out AExitCode: integer): boolean;
 var
   i, rc, CmdIdx: integer;
@@ -1584,6 +1644,11 @@ begin
       ShowHelpTopic(CliArgs[1], AExitCode);
     Exit(True);
   end;
+
+  if IsProfileOption(Cmd) or (((OptionToken(Cmd) = 'session') or
+     (OptionToken(Cmd) = 'sesion')) and (Length(CliArgs) > 2) and
+     IsProfileOption(CliArgs[2])) then
+    Exit(ProfileStartup(AExitCode));
 
   // The classic startup flags are parsed later by superterm.lpr.  Recognize
   // their option-position help here so no help request can open the TUI.

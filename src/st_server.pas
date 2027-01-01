@@ -491,6 +491,7 @@ function SuggestSessionName(const ABase: string): string;
 // permanent close of a detached session via its socket (FRAME_CLOSE);
 // waits briefly and returns True only if the daemon really died
 function CloseSessionAt(const APath: string): boolean;
+procedure CapturePaneLaunch(P: TPty; var Spec: TProfilePaneSpec);
 {$ifdef linux}
 function UpgradeSession(const Info: TSessionInfo; out Reply: string): boolean;
 procedure ResumeServerUpgrade;
@@ -573,6 +574,7 @@ var
   AttachRequested: boolean = False;
   AttachSocket: string = '';   // socket resolved by the CLI ('' = selector)
   CliSessionName: string = ''; // name requested with --session/--sesion
+  CliProfileName: string = ''; // explicit new workspace, bypass startup picker
   // Set only by the restricted OpenSSH ForceCommand entry point.  The UI
   // then bypasses interactive startup selection and always materialises the
   // exact configured default session (which may legitimately have no panes).
@@ -6131,7 +6133,7 @@ begin
   if AClass <> '' then
   begin
     CIdx := FindClassByName(FCtlClasses, AClass);
-    if CIdx < 0 then
+    if (CIdx < 0) or not FCtlClasses[CIdx].Enabled then
       Exit;
     ATerm := FCtlClasses[CIdx].Name;
     if FCtlClasses[CIdx].ScrollBack > 0 then
@@ -6217,7 +6219,9 @@ begin
     Result := APty.Spawn(ShellS, ExpandUserPath(CwdS), CmdS, ACols, ARows,
       '', FCtlCfg.LoginShell);
   end;
-  if not Result then
+  if Result then
+    APty.RememberConnection(AClass, ACmd, Connect, Post)
+  else
     FreeAndNil(APty);
 end;
 
@@ -6247,10 +6251,26 @@ begin
   Source.FPaneCount := 0;
 end;
 
+procedure CapturePaneLaunch(P: TPty; var Spec: TProfilePaneSpec);
+begin
+  P.QueryState;
+  Spec.Cwd := P.TitleCwd;
+  Spec.Cmd := P.ProfileCmd;
+  Spec.Connect := P.ProfileConnect;
+  Spec.PostConnect := P.ProfilePostConnect;
+  // Class arguments are resolved again on launch. Persist only the
+  // overrides from this window, never a resolved sshpass invocation.
+  if (Spec.WClass <> '') or (Spec.Connect <> '') then Exit;
+  if IsPlainShell(P.TitleArgs, P.TitleCmd) then Exit;
+  if Length(P.TitleArgs) > 0 then
+    Spec.Cmd := ArgsAsShell(P.TitleArgs)
+  else if P.TitleCmd <> '' then
+    Spec.Cmd := P.TitleCmd;
+end;
+
 function TTabState.Capture: TProfileWindowSpec;
 var
   I: integer;
-  P: TPty;
 begin
   Result := Default(TProfileWindowSpec);
   Result.Name := TabName;
@@ -6276,17 +6296,7 @@ begin
       Zoomed := FGeom[I].Zoomed;
       FullScreen := FGeom[I].FullScreen;
       WClass := FTerms[I];
-      P := FPanes[I];
-      if P <> nil then
-      begin
-        P.QueryState;
-        Cwd := P.TitleCwd;
-        if (WClass = '') and not IsPlainShell(P.TitleArgs, P.TitleCmd) then
-          if Length(P.TitleArgs) > 0 then
-            Cmd := ArgsAsShell(P.TitleArgs)
-          else
-            Cmd := P.TitleCmd;
-      end;
+      if FPanes[I] <> nil then CapturePaneLaunch(FPanes[I], Result.Panes[I]);
     end;
 end;
 

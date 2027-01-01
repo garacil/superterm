@@ -33,9 +33,10 @@ Wizard panes are ad-hoc: they do not reference a window class and the wizard
 does not modify the configuration file or store credentials. For a
 reproducible setup, define window classes (`[class.*]`, or `Classes ->
 Manage classes...`) and reference them from a profile — or run the wizard
-once and use `Profiles -> Save current as profile...`. A live server captures
-the command it observes for an ad-hoc pane. Review the saved command before
-relaunching it, especially if a connection script started another program.
+once and use `Profiles -> Save current as profile...`. The profile keeps the
+connection command and optional post-connect command for each window.
+Review both before relaunching or sharing the profile. Keep passwords out
+of these fields.
 
 The connection command runs as a shell script under the configured login
 shell. When a post-connect command is present, the wizard feeds it to the

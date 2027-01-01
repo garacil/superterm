@@ -88,6 +88,7 @@ enforces the mapping and the required coverage areas.
 | rename_session_test.py | sessions, CLI | Renaming a session moves its socket, sidecar and name lock together, and attached clients follow. |
 | prefix_test.py | input, configuration | Configurable prefix keys and legacy migration preserve command routing. |
 | profile_default_test.py | configuration | The explicit default profile survives save and exit bookkeeping. |
+| profile_ssh_test.py | sessions, SSH, configuration | Starting a profile alongside another daemon preserves SSH overrides and independent connections on every tab through repeated saves and live upgrades. |
 | profile_shell_fallback_test.py | configuration, lifecycle | A restored console application returns to a live shell. |
 | profile_switch_transition_test.py | configuration, rendering | Live profile switch closes one complete workspace before presenting the replacement. |
 | profile_test.py | configuration, UI | Profiles, flattened legacy templates, and saving retain their documented model. |
@@ -103,6 +104,7 @@ enforces the mapping and the required coverage areas.
 | scrollback_test.py | input, UI | History remains reachable by wheel, keys, and scrollbar. |
 | screen_ascii_fastpath_test.py | performance, rendering | Printable ASCII parsing preserves wrap, rendition, UTF-8 adjacency, and screen state without per-character managed allocation. |
 | screen_redraw_test.py | rendering | A screen's redraw leaves a cleared terminal with the same cells, cursor, pen, scrolling region, cursor visibility, and wrap state, before and after further output. |
+| server_upgrade_test.py | sessions, lifecycle, protocol | Live upgrades preserve daemon identity, viewers, shell state and hidden history. Refusals and rollback keep the original session usable. |
 | session_startup_atomic_test.py | lifecycle, cleanup | Fault-injected detached startup is bounded and ownership-safe. |
 | shared_geometry_test.py | sessions, UI | One fixed shared desktop is presented through independent physical viewports. |
 | shared_state_stress_test.py | sessions, lifecycle | Shared focus, layout, and fullscreen survive detach/attach stress. |

@@ -129,7 +129,7 @@ TESTS := drive_test.py large_screen_test.py mouse_backend_test.py mouse_test.py 
   strict_build_test.py reference_index_test.py performance_harness_test.py \
   screen_ascii_fastpath_test.py screen_redraw_test.py \
   client_output_reactor_test.py \
-  root_output_ui_stress_test.py server_upgrade_test.py
+  root_output_ui_stress_test.py server_upgrade_test.py profile_ssh_test.py
 
 .PHONY: all release debug debug-heap test-runtime test install uninstall install-deps clean distclean info
 

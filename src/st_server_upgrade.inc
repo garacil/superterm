@@ -10,6 +10,7 @@ function UpgradeSession(const Info: TSessionInfo; out Reply: string): boolean;
 var
   Payload: TByteArray;
   Request: RawByteString;
+  Attempt: integer;
 begin
   Result := False;
   Reply := 'unsupported';
@@ -26,7 +27,15 @@ begin
   Payload := nil;
   SetLength(Payload, Length(Request));
   Move(Request[1], Payload[0], Length(Request));
-  Result := CtlSimple(Info.SocketPath, FRAME_CTL_UPGRADE, -1, Payload, Reply);
+  // Session discovery and concurrent list/capture requests can briefly
+  // occupy another control slot. Only an explicit refusal is retryable.
+  // Never replay a request whose final acknowledgement may have been lost.
+  for Attempt := 0 to 4 do
+  begin
+    if Attempt > 0 then Sleep(17 * Attempt);
+    Result := CtlSimple(Info.SocketPath, FRAME_CTL_UPGRADE, -1, Payload, Reply);
+    if Result or (Reply <> 'busy') then Exit;
+  end;
 end;
 
 // The profile layout stores ratios rounded to thousandths. Keep the exact
@@ -91,10 +100,37 @@ begin
   end;
 end;
 
+procedure WriteTabConnections(S: TUpgradeStream; Tab: TTabState);
+var
+  I: integer;
+begin
+  for I := 0 to Tab.FPaneCount - 1 do
+  begin
+    S.PutBytes(Tab.FPanes[I].ProfileCmd);
+    S.PutBytes(Tab.FPanes[I].ProfileConnect);
+    S.PutBytes(Tab.FPanes[I].ProfilePostConnect);
+  end;
+end;
+
+procedure ReadTabConnections(S: TUpgradeStream; Tab: TTabState);
+var
+  I: integer;
+begin
+  for I := 0 to Tab.FPaneCount - 1 do
+  begin
+    Tab.FPanes[I].ProfileCmd := S.GetBytes;
+    Tab.FPanes[I].ProfileConnect := S.GetBytes;
+    Tab.FPanes[I].ProfilePostConnect := S.GetBytes;
+  end;
+end;
+
 procedure TDetachedSession.SaveUpgrade(S: TUpgradeStream; Reply: cint);
 var
   I: integer;
 begin
+  // A transfer can only capture a settled reactor. Refuse rather than
+  // omit any output that has not yet reached the client buffers.
+  RequireUpgrade((FWorkerCount = 0) and (FWorkerResultCount = 0), 'busy');
   S.PutBytes(FName);
   S.PutBytes(FProfile);
   S.PutBytes(FCreated);
@@ -129,6 +165,9 @@ begin
       S.PutBytes(Copy(InBuf, InPos + 1, MaxInt));
       S.PutBytes(Copy(OutBuf, OutPos + 1, MaxInt));
     end;
+  // Optional tail for profiles saved after a live upgrade. Older images
+  // that cannot read it reject the rehearsal at their exact EOF check.
+  for I := 0 to High(FTabs) do WriteTabConnections(S, FTabs[I]);
 end;
 
 procedure TDetachedSession.LoadUpgrade(S: TUpgradeStream);
@@ -174,6 +213,8 @@ begin
         LastProgress := GetTickCount64;
         Ready := True;
       end;
+  if S.Position < S.Size then
+    for I := 0 to High(FTabs) do ReadTabConnections(S, FTabs[I]);
   RequireUpgrade(S.Position = S.Size, 'format');
 end;
 
