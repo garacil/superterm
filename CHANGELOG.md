@@ -1,5 +1,33 @@
 # Changelog
 
+## 5.2.17 - 2027-01
+
+### Faster scrolling and reconnection over SSH
+
+The windowed renderer reuses rows that move together and redraws the cells
+that differ. In a 200 × 50 SSH test, the median output per scrolled line
+fell from 8,326 to 378 bytes. Fullscreen passthrough preserves the original
+line endings, and SSH startup groups two cursor queries into one round trip.
+
+On reattach, the visible panes arrive first. Scrollback follows in blocks
+while the session accepts input and live output. Renaming or moving a tab
+updates its metadata without resending the screens. Start a new session
+with the updated executable to use these features. Existing sessions keep
+running on their original server.
+
+### Terminal, profiles and command line
+
+- Restore cursor position, colours and partial escape sequences across
+  reconnections. Fix terminal editing, DEC line drawing, wide and combining
+  characters, and copying concealed text.
+- Skip disabled tabs, restore split geometry, respect class scrollback
+  limits and preserve quoted arguments and surrounding spaces.
+- Preserve existing regular files on failed captures. Correct split
+  directions, literal arguments, numeric bounds and UTF-8 column widths.
+  Failed connections now return exit status 3.
+- Keep configured installation paths across rebuilds, preserve existing
+  configuration examples and honour SYSCONFDIR overrides during packaging.
+
 ## 5.2.16 - 2026-12
 
 ### Tabs within each session

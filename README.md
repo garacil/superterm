@@ -1,4 +1,4 @@
-# superterm 5.2.16
+# superterm 5.2.17
 
 > **One live terminal workspace. Every SSH-capable screen.**
 
@@ -29,7 +29,7 @@ changes or custom network clients to install on that device:
 ssh -p 8022 user@server
 ```
 
-**[Download 5.2.16](https://github.com/garacil/superterm/releases/latest)** ·
+**[Download 5.2.17](https://github.com/garacil/superterm/releases/latest)** ·
 **[Run it locally](#run-locally)** ·
 **[Organize windows in tabs](docs/TABS.md)** ·
 **[Publish it over SSH](#publish-it-over-ssh)** ·
