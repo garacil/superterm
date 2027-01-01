@@ -1,0 +1,340 @@
+--- a/src/st_server_upgrade.inc
++++ b/src/st_server_upgrade.inc
+@@ -221,6 +221,11 @@
+       S := TUpgradeStream.Create(State);
+       StopPaneWorkers;
+       try
++        // StopPaneWorkers uses bounded batches while joining the workers.
++        // Once they have all joined, publish every remaining result before
++        // discarding the old queue; the checkpoint carries the client output
++        // buffers, not worker-result objects.
++        while FWorkerResultCount > 0 do DrainWorkerResults;
+         S.PutBytes('SuperTerm');
+         S.PutInt(UPGRADE_FORMAT);
+         S.PutInt(OsGetPid);
+--- a/test/README.md
++++ b/test/README.md
+@@ -104,6 +104,7 @@
+ | screen_ascii_fastpath_test.py | performance, rendering | Printable ASCII parsing preserves wrap, rendition, UTF-8 adjacency, and screen state without per-character managed allocation. |
+ | screen_redraw_test.py | rendering | A screen's redraw leaves a cleared terminal with the same cells, cursor, pen, scrolling region, cursor visibility, and wrap state, before and after further output. |
+ | session_startup_atomic_test.py | lifecycle, cleanup | Fault-injected detached startup is bounded and ownership-safe. |
++| server_upgrade_test.py | sessions, lifecycle, protocol | GNU/Linux live upgrade executes the replacement image with the same daemon, listeners, viewers, tabs, PTYs, history and shell state; busy or incompatible requests preserve the original server and a controlled restore failure rolls back. |
+ | shared_geometry_test.py | sessions, UI | One fixed shared desktop is presented through independent physical viewports. |
+ | shared_state_stress_test.py | sessions, lifecycle | Shared focus, layout, and fullscreen survive detach/attach stress. |
+ | sidecar_atomic_test.py | lifecycle, protocol | Published session sidecars are complete atomic discovery snapshots. |
+@@ -112,7 +113,7 @@
+ | ssh_release_boundary_test.py | SSH, cleanup | The installed administration binary cannot enable test-only hooks. |
+ | ssh_server_config_test.py | SSH, configuration | Dedicated OpenSSH administration remains isolated, strict, and idempotent. |
+ | ssh_service_uninstall_test.py | SSH, lifecycle | SSH service removal is exact, transactional, and packaging-safe. |
+-| ssh_transport_test.py | SSH, protocol | Real OpenSSH transport integration and bounded forced-command rejection work without mutating the host service, with exact process diagnostics retained on timeout. |
++| ssh_transport_test.py | SSH, protocol | Real OpenSSH transport integration and bounded forced-command rejection work without mutating the host service, with exact process diagnostics retained on timeout; GNU/Linux daemon upgrades preserve both incoming SSH viewers and an outgoing interactive SSH pane. |
+ | stlib_crash_audit_test.py | foundation, cleanup | A dead daemon remains crash-auditable without granting authority over a reused PID. |
+ | stlib_reaping_test.py | foundation, cleanup | Reaped, reaped-elsewhere, vanished, stale-identity, and leaked outcomes stay distinct and safe. |
+ | stlib_transition_capture_test.py | foundation, rendering | The transition oracle never merges a truncated synchronized-output frame. |
+--- a/test/cli_help_test.py
++++ b/test/cli_help_test.py
+@@ -346,6 +346,7 @@
+     'zoom': ('COMMAND: zoom', ['zoom', 'ampliar']),
+     'organize': ('COMMAND: organize', ['organize', 'organizar']),
+     'rename': ('COMMAND: rename', ['rename', 'renombrar']),
++    'upgrade': ('COMMAND: upgrade', ['upgrade', 'actualizar']),
+     'resize': ('COMMAND: resize', ['resize', 'tamano', 'redimensionar']),
+     'version': ('VERSION', ['version']),
+ }
+--- a/test/server_upgrade_test.py
++++ b/test/server_upgrade_test.py
+@@ -4,8 +4,10 @@
+ import os
+ from pathlib import Path
+ import re
++import shlex
+ import shutil
+ import socket
++import struct
+ import sys
+ import time
+ 
+@@ -63,6 +65,16 @@
+     env = {'SUPERTERM_TESTING': '1', 'SUPERTERM_TEST_DAEMON_STAGE': stage}
+     viewer = stlib.Client(home, args=['--session', 'demo'], env=env)
+     other = None
++    observer = None
++    stream = b''
++
++    def read_output():
++        nonlocal stream
++        frame = stlib.read_frame(observer, timeout=6)
++        assert frame is not None, 'observer disconnected during upgrade'
++        if frame[0] == stlib.FRAME_OUTPUT and frame[1] == 1:
++            stream += frame[2]
++
+     try:
+         assert viewer.wait_until(lambda s: '[+]' in s)
+         start = metadata()
+@@ -101,6 +113,21 @@
+                 check('busy daemon refuses transfer', r.returncode == 1
+                       and 'busy' in r.stderr and exe.stat().st_ino == original)
+             time.sleep(.15)
++            observer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
++            observer.connect(str(sock))
++            observer.sendall(stlib.raw_frame(stlib.FRAME_ATTACH, -1,
++                struct.pack('<iiiii', stlib.attach_proto_ver(), 100, 28,
++                            stlib.ATTACH_CAP_EVENTS | stlib.ATTACH_CAP_TABS, 0)))
++            while True:
++                frame = stlib.read_frame(observer, timeout=6)
++                assert frame is not None
++                if frame[0] == stlib.FRAME_READY:
++                    break
++            send(2, 'n=0; while [ "$n" -lt 200 ]; do '
++                 'printf "UPGRADE_LINE_%04d\\n" "$n"; '
++                 'n=$((n+1)); sleep .01; done')
++            while b'UPGRADE_LINE_0000' not in stream:
++                read_output()
+         result = cli('actualizar', 'demo')
+         if stage:
+             check('fault reported ' + stage, result.returncode == 1 and
+@@ -109,6 +136,16 @@
+         else:
+             check('new image actually executing', result.returncode == 0
+                   and os.path.samefile(exe, app) and exe.stat().st_ino != original)
++            while b'UPGRADE_LINE_0199' not in stream:
++                read_output()
++            lines = [int(n) for n in re.findall(rb'UPGRADE_LINE_(\d{4})', stream)]
++            check('live output crosses exec without loss, duplication or reordering',
++                  lines == list(range(200)))
++            lines = [int(n) for n in re.findall(r'UPGRADE_LINE_(\d{4})', capture(2))]
++            check('server retains every streamed line in history',
++                  lines == list(range(200)))
++            observer.close()
++            observer = None
+         now = metadata()
+         check('daemon, birth, session and listener unchanged',
+               all(now[key] == start[key] for key in ('pid', 'pid_identity', 'id', 'created'))
+@@ -145,6 +182,12 @@
+         wait_text(1, 'AGAIN_' + first + '_FIRST')
+         check('first shell retained variables', True)
+         if not stage:
++            replace(RELEASE)
++            send(1, shlex.quote(str(app)) + ' actualizar demo; '
++                 'status=$?; printf "PANE_UPGRADE_%s_%s\\n" "$status" "$x"')
++            wait_text(1, r'PANE_UPGRADE_0_FIRST')
++            check('upgrade invoked inside its own pane keeps the session',
++                  os.path.samefile(exe, app) and metadata()['pid'] == pid)
+             # A new child must still inherit the session chain after exec.
+             assert cli('new', 'demo').returncode == 0
+             send(2, 'echo CHAIN_$SUPERTERM_SESSION_CHAIN')
+@@ -152,6 +195,8 @@
+             check('new pane gets original session identity', True)
+             assert cli('close', 'demo:2').returncode == 0
+     finally:
++        if observer:
++            observer.close()
+         if other:
+             other.close()
+         if viewer:
+--- a/test/ssh_transport_test.py
++++ b/test/ssh_transport_test.py
+@@ -26,6 +26,7 @@
+ import pwd
+ import re
+ import select
++import shlex
+ import shutil
+ import signal
+ import socket
+@@ -84,6 +85,14 @@
+ LINUX_PRIVSEP_ERROR = (
+     'superterm ssh-server: sshd rejected generated configuration (-t): '
+     'Missing privilege separation directory: /run/sshd')
++
++# The server executes its original install path during upgrade. Work on a
++# disposable image so that neither the checkout binary nor a live user's
++# installation is replaced by this integration test.
++if sys.platform.startswith('linux'):
++    private_image = os.path.join(HOME, 'superterm')
++    shutil.copy2(stlib.BIN, private_image)
++    stlib.BIN = private_image
+ 
+ 
+ def executable(candidates):
+@@ -646,7 +655,7 @@
+     return predicate()
+ 
+ 
+-def wait_listener(proc, timeout=8.0):
++def wait_listener(proc, timeout=8.0, port=None):
+     deadline = time.monotonic() + timeout
+     while time.monotonic() < deadline:
+         if proc.poll() is not None:
+@@ -654,7 +663,7 @@
+         probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+         try:
+             probe.settimeout(0.2)
+-            if probe.connect_ex(('127.0.0.1', PORT)) == 0:
++            if probe.connect_ex(('127.0.0.1', PORT if port is None else port)) == 0:
+                 return True
+         finally:
+             probe.close()
+@@ -767,6 +776,125 @@
+         print(tail)
+ 
+ 
++def live_upgrade(first, second, policy):
++    """Keep two real SSH viewers and an outgoing SSH shell across exec."""
++    port = free_port()
++    config = os.path.join(SSHD_ROOT, 'sshd_config.outgoing-test')
++    # A second, isolated listener supplies a plain interactive remote shell.
++    # The primary listener retains its generated ForceCommand unchanged.
++    outgoing = re.sub(r'^ListenAddress .+$',
++                      f'ListenAddress 127.0.0.1:{port}', policy,
++                      flags=re.MULTILINE)
++    outgoing = re.sub(r'^PidFile .+$',
++                      'PidFile ' + os.path.join(SSHD_ROOT, 'outgoing.pid'),
++                      outgoing, flags=re.MULTILINE)
++    outgoing = re.sub(r'^ForceCommand .+$', 'ForceCommand /bin/sh -i',
++                      outgoing, flags=re.MULTILINE)
++    with open(config, 'w', encoding='utf-8') as stream:
++        stream.write(outgoing)
++        stream.write('SetEnv HOME=' + HOME + '\n')
++    os.chmod(config, 0o600)
++    syntax = subprocess.run([SSHD, '-t', '-f', config],
++                            capture_output=True, text=True, timeout=30)
++    check('outgoing SSH fixture config accepted', syntax.returncode == 0)
++    if syntax.returncode:
++        print(syntax.stderr)
++        return
++    proc = None
++    identity = ''
++    claims = {}
++    pane_created = False
++    log_path = os.path.join(HOME, 'outgoing-sshd.log')
++
++    def cli(*args):
++        return run_cli(args, HOME, env={'LANG': 'C'})
++
++    def remote_text():
++        return cli('capture', SESSION + ':2').stdout
++
++    try:
++        with open(log_path, 'wb') as log:
++            proc = subprocess.Popen([SSHD, '-D', '-e', '-f', config],
++                                    stdin=subprocess.DEVNULL,
++                                    stdout=log, stderr=log)
++        identity = stlib.register_process(proc.pid, 'upgrade-outgoing-sshd')
++        assert wait_listener(proc, port=port)
++        args = base_ssh_args()
++        args[args.index('-p') + 1] = str(port)
++        command = shlex.join(args + ['-tt', '127.0.0.1'])
++        created = cli('new', SESSION, '--cmd', command, '-t', 'Outgoing SSH')
++        pane_created = created.returncode == 0
++        assert pane_created, created.stderr
++        assert cli('send', SESSION + ':2',
++                   'remote_value=kept; printf "REMOTE_%s_%s\\n" '
++                   '"$$" "$remote_value"').returncode == 0
++        match = None
++
++        def remote_ready():
++            nonlocal match
++            match = re.search(r'REMOTE_(\d+)_kept', remote_text())
++            return bool(match)
++
++        assert wait_for(remote_ready, (first, second)), remote_text()
++        remote_pid = int(match[1])
++        remote_identity = stlib.process_identity(remote_pid)
++        assert remote_identity
++        remember_listener_descendants(proc.pid, identity, claims)
++        assert claims.get(remote_pid) == remote_identity
++        daemon, birth = session_daemon_claim()
++        image = f'/proc/{daemon}/exe'
++        old_inode = os.stat(image).st_ino
++        socket_inode = os.stat(session_path('.sock')).st_ino
++        viewer_ids = {c.pid: stlib.process_identity(c.pid)
++                      for c in (first, second)}
++        assert all(viewer_ids.values())
++        replacement = stlib.BIN + '.next'
++        shutil.copy2(stlib.BIN, replacement)
++        os.chown(replacement, ACCOUNT.pw_uid, ACCOUNT.pw_gid)
++        os.replace(replacement, stlib.BIN)
++        # The request comes from the authenticated account, just like a CLI
++        # opened in its SSH pane. The fixture's root controller is not the
++        # owner of this private executable after privilege descent.
++        result = subprocess.run(
++            [stlib.BIN, 'upgrade', SESSION],
++            env=dict(os.environ, HOME=HOME, TERM='xterm', LANG='C',
++                     SUPERTERM_INI=os.path.join(HOME, 'no-system.ini')),
++            user=ACCOUNT.pw_uid, group=ACCOUNT.pw_gid, extra_groups=[],
++            capture_output=True, text=True, timeout=30)
++        if result.returncode:
++            print('live SSH upgrade diagnostic:', result.stderr)
++        check('SSH daemon really executes replacement image',
++              result.returncode == 0 and os.path.samefile(image, stlib.BIN)
++              and os.stat(image).st_ino != old_inode)
++        check('SSH upgrade keeps daemon and listener identity',
++              session_daemon_claim() == (daemon, birth)
++              and stlib.process_identity(daemon) == birth
++              and os.stat(session_path('.sock')).st_ino == socket_inode)
++        assert cli('send', SESSION + ':2',
++                   'printf "AFTER_%s_%s\\n" "$$" "$remote_value"').returncode == 0
++        expected = f'AFTER_{remote_pid}_kept'
++        check('outgoing SSH keeps its original remote shell and variables',
++              wait_for(lambda: expected in remote_text(), (first, second))
++              and stlib.process_identity(remote_pid) == remote_identity)
++        check('both incoming SSH viewers remain connected and receive output',
++              wait_for(lambda: expected in first.text()
++                       and expected in second.text(), (first, second))
++              and all(stlib.process_identity(pid) == born
++                      for pid, born in viewer_ids.items())
++              and session_meta()['attached'] == 2)
++    finally:
++        if pane_created:
++            check('outgoing SSH pane closes normally',
++                  cli('close', SESSION + ':2').returncode == 0)
++            cli('focus', SESSION + ':1')
++            first.drain(.3)
++            second.drain(.3)
++        if proc is not None and identity:
++            remember_listener_descendants(proc.pid, identity, claims)
++            close_listener_descendants(proc.pid, identity, claims)
++        stop_exact(proc)
++
++
+ def main():
+     global SSHD_ROOT, PORT
+ 
+@@ -1024,6 +1152,9 @@
+             lambda: ('SSH_SHARED_OUTPUT' in first.text() and
+                      'SSH_SHARED_OUTPUT' in second.text()),
+             (first, second)))
++
++        if sys.platform.startswith('linux'):
++            live_upgrade(first, second, policy)
+ 
+         # Kill exactly the local ssh client. TCP loss must close only its
+         # viewer while the daemon and other viewer remain usable.
+--- a/test/language_test.py
++++ b/test/language_test.py
+@@ -11,13 +11,12 @@
+ 
+ import pyte
+ 
+-from stlib import feed_pyte, wait_pid
++from stlib import feed_pyte, fresh_home, wait_pid
+ 
+ 
+ BIN = os.environ.get('SUPERTERM_TEST_BIN', os.path.abspath(os.path.join(
+     os.path.dirname(__file__), '..', 'bin', 'superterm')))
+-ROOT = '/tmp/stest/stlanguage'
+-HOME = ROOT + '/home'
++HOME = fresh_home('language')
+ CONFIG = HOME + '/.superterm/superterm.ini'
+ W, H = 110, 35
+ os.makedirs(HOME + '/.superterm', exist_ok=True)
+@@ -37,7 +36,7 @@
+                 'TERM': 'xterm',
+                 'SHELL': '/bin/bash',
+                 'HOME': HOME,
+-                'SUPERTERM_INI': ROOT + '/none.ini',
++                'SUPERTERM_INI': HOME + '/none.ini',
+             })
+             os.execv(BIN, [BIN])
+         fcntl.ioctl(self.fd, termios.TIOCSWINSZ,

@@ -97,7 +97,7 @@ sum "superterm_${VERSION}_amd64.deb"
 
 # ---------------------------------------------------------------- RPM ----
 RPMTOP=$WORK/rpm
-mkdir -p "$RPMTOP"/{BUILD,RPMS,SOURCES,SPECS,BUILDROOT}
+mkdir -p "$RPMTOP"/{BUILD,RPMS,SOURCES,SPECS,BUILDROOT,tmp}
 RB=$RPMTOP/BUILDROOT/superterm-$VERSION-$REL.x86_64
 mkdir -p "$RB"
 cp -a "$STAGE"/usr "$RB/"
@@ -122,6 +122,7 @@ $DESC_3
 %changelog
 EOF
 rpmbuild --define "_topdir $RPMTOP" --define "_build_id_links none" \
+  --define "_tmppath $RPMTOP/tmp" \
   --buildroot "$RB" -bb "$RPMTOP/SPECS/superterm.spec" >/dev/null 2>&1
 cp "$RPMTOP/RPMS/x86_64/superterm-$VERSION-$REL.x86_64.rpm" \
    "$OUT/superterm-$VERSION-$REL.x86_64.rpm"

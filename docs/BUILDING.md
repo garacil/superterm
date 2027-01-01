@@ -18,6 +18,9 @@
 - `src/st_cli_help.pas` is the single structured presentation source for the
   contextual command-line reference.
 - `src/st_server.pas` owns detached PTYs and the Unix-socket attach protocol.
+- `src/st_server_upgrade.inc` serializes and restores the private daemon state.
+- `src/st_upgrade.pas` supplies GNU/Linux sealed checkpoints and the rehearsed
+  executable transfer. See [live-upgrade operation and validation](LIVE_UPGRADE.md).
 - `src/st_ssh_server.pas` builds and administers the isolated OpenSSH service.
 - `src/st_ssh_entry.pas` is the restricted `ForceCommand` adapter into the
   ordinary Unix-socket session client.

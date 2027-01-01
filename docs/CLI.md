@@ -128,6 +128,12 @@ The server pauses I/O during the transfer. Finish any drag, pending login,
 tab switch or history transfer and retry if busy. A missing confirmation
 means the outcome is unknown. Check the session before retrying.
 
+Use the installed executable when issuing the request: a separate build-tree
+copy can be refused even if its bytes are identical. An administrator may
+install the file; the session's account issues `upgrade`, without `sudo`.
+See [the full live-upgrade guide](LIVE_UPGRADE.md) for return codes, SSH
+continuity, compatibility and the validation record.
+
 `list` prints NAME, PROFILE, PANES, CLIENTS and CREATED. PANES counts
 windows on the selected tab. With a session argument it lists that tab's
 windows with their index, title, type (`local`/`ssh`/`command`),
@@ -387,6 +393,12 @@ conserva el ejecutable anterior para recuperarse si falla la carga. La copia
 temporal en memoria admite hasta 512 MiB. La entrada y la salida se pausan
 durante el cambio. Si la sesión está ocupada, termina la operación en curso y
 reintenta. Si falta la confirmación, comprueba el estado de la sesión.
+
+Emite la orden con el ejecutable instalado: una copia distinta del árbol de
+compilación puede ser rechazada aunque contenga los mismos bytes. Un
+administrador puede instalarlo; la cuenta de la sesión ejecuta `actualizar`,
+sin `sudo`. La [guía de actualización en caliente](LIVE_UPGRADE.md) detalla
+los códigos de salida, la continuidad SSH y las pruebas realizadas.
 
 `listar` imprime NOMBRE, PERFIL, PANELES, CLIENTES y CREADA. PANELES
 cuenta las ventanas de la pestaña seleccionada. Al indicar una sesión,

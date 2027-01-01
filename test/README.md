@@ -104,7 +104,7 @@ enforces the mapping and the required coverage areas.
 | scrollback_test.py | input, UI | History remains reachable by wheel, keys, and scrollbar. |
 | screen_ascii_fastpath_test.py | performance, rendering | Printable ASCII parsing preserves wrap, rendition, UTF-8 adjacency, and screen state without per-character managed allocation. |
 | screen_redraw_test.py | rendering | A screen's redraw leaves a cleared terminal with the same cells, cursor, pen, scrolling region, cursor visibility, and wrap state, before and after further output. |
-| server_upgrade_test.py | sessions, lifecycle, protocol | Live upgrades preserve daemon identity, viewers, shell state and hidden history. Refusals and rollback keep the original session usable. |
+| server_upgrade_test.py | sessions, lifecycle, protocol | GNU/Linux live upgrade executes the replacement image with the same daemon, listeners, viewers, tabs, PTYs, history and shell state; busy or incompatible requests preserve the original server and a controlled restore failure rolls back. |
 | session_startup_atomic_test.py | lifecycle, cleanup | Fault-injected detached startup is bounded and ownership-safe. |
 | shared_geometry_test.py | sessions, UI | One fixed shared desktop is presented through independent physical viewports. |
 | shared_state_stress_test.py | sessions, lifecycle | Shared focus, layout, and fullscreen survive detach/attach stress. |
@@ -114,7 +114,7 @@ enforces the mapping and the required coverage areas.
 | ssh_release_boundary_test.py | SSH, cleanup | The installed administration binary cannot enable test-only hooks. |
 | ssh_server_config_test.py | SSH, configuration | Dedicated OpenSSH administration remains isolated, strict, and idempotent. |
 | ssh_service_uninstall_test.py | SSH, lifecycle | SSH service removal is exact, transactional, and packaging-safe. |
-| ssh_transport_test.py | SSH, protocol | Real OpenSSH transport integration and bounded forced-command rejection work without mutating the host service, with exact process diagnostics retained on timeout. |
+| ssh_transport_test.py | SSH, protocol | Real OpenSSH transport integration and bounded forced-command rejection work without mutating the host service, with exact process diagnostics retained on timeout; GNU/Linux daemon upgrades preserve both incoming SSH viewers and an outgoing interactive SSH pane. |
 | stlib_crash_audit_test.py | foundation, cleanup | A dead daemon remains crash-auditable without granting authority over a reused PID. |
 | stlib_reaping_test.py | foundation, cleanup | Reaped, reaped-elsewhere, vanished, stale-identity, and leaked outcomes stay distinct and safe. |
 | stlib_transition_capture_test.py | foundation, rendering | The transition oracle never merges a truncated synchronized-output frame. |

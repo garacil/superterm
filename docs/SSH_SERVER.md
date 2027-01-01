@@ -21,6 +21,13 @@ that the user starts inside SuperTerm.
 Losing the connection closes only the client: the SuperTerm session remains
 alive, and the next client receives it exactly as it was left.
 
+On GNU/Linux, a server started with compatible live-upgrade support can also
+adopt a new executable with `superterm upgrade SESSION`. Both incoming SSH
+viewers and outgoing SSH panes stay connected. Install the executable first,
+then run the request as the session's account; this operation does not restart
+either SSH listener. Older sessions without that support remain on their
+original executable. See [live server updates](LIVE_UPGRADE.md).
+
 This document is the reference for the complete integration: installation,
 architecture, authentication, process lifecycle, sessions, operation,
 diagnostics, and security limits. The configuration file to edit is always

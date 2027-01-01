@@ -1,0 +1,2 @@
+# Evidence patches retain blank context lines for byte-exact reconstruction.
+docs/validation/*.patch -whitespace

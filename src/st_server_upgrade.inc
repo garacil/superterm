@@ -262,6 +262,11 @@ begin
       S := TUpgradeStream.Create(State);
       StopPaneWorkers;
       try
+        // StopPaneWorkers uses bounded batches while joining the workers.
+        // Once they have all joined, publish every remaining result before
+        // discarding the old queue; the checkpoint carries the client output
+        // buffers, not worker-result objects.
+        while FWorkerResultCount > 0 do DrainWorkerResults;
         S.PutBytes('SuperTerm');
         S.PutInt(UPGRADE_FORMAT);
         S.PutInt(OsGetPid);

@@ -11,13 +11,12 @@ import time
 
 import pyte
 
-from stlib import feed_pyte, wait_pid
+from stlib import feed_pyte, fresh_home, wait_pid
 
 
 BIN = os.environ.get('SUPERTERM_TEST_BIN', os.path.abspath(os.path.join(
     os.path.dirname(__file__), '..', 'bin', 'superterm')))
-ROOT = '/tmp/stest/stlanguage'
-HOME = ROOT + '/home'
+HOME = fresh_home('language')
 CONFIG = HOME + '/.superterm/superterm.ini'
 W, H = 110, 35
 os.makedirs(HOME + '/.superterm', exist_ok=True)
@@ -37,7 +36,7 @@ class Session:
                 'TERM': 'xterm',
                 'SHELL': '/bin/bash',
                 'HOME': HOME,
-                'SUPERTERM_INI': ROOT + '/none.ini',
+                'SUPERTERM_INI': HOME + '/none.ini',
             })
             os.execv(BIN, [BIN])
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ,

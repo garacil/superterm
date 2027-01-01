@@ -1,5 +1,36 @@
 # Changelog
 
+## 5.2.18 - 2027-01
+
+### Live server upgrades on GNU/Linux
+
+`upgrade SESSION` / `actualizar SESION` replaces a compatible live server
+while retaining windows on every tab, PTYs, running processes, SSH connections,
+history and connected viewers. The candidate rehearses restoration before the
+transfer. A controlled restore failure can return to the original executable.
+Sessions started without upgrade support keep running on their old server;
+this capability cannot be added retroactively to those processes.
+
+Remaining worker output is drained before checkpointing. Integration coverage
+checks 200 ordered lines across exec, invocation inside the same session, two
+incoming SSH viewers and the original outgoing SSH shell.
+
+### Independent profile launches and coverage
+
+- `--profile PROFILE [--session NAME]` creates an independent workspace and
+  preserves each pane's SSH command across profile saves and live upgrades.
+- The language regression uses a fresh HOME instead of reusing another run's
+  configuration lock. Contextual-help coverage exercises both upgrade aliases.
+- The operator guide documents return codes, compatibility, the checkpoint
+  limit, controlled recovery and the exact validation scope.
+
+See [live-upgrade operation](docs/LIVE_UPGRADE.md) and the
+[dated validation report](docs/validation/LIVE_UPGRADE_20270101.md) for tested
+revisions and the separate termination-fixture follow-up.
+
+This release publishes the GNU/Linux portable, Arch, Debian and RPM packages,
+each with a matching `.sha256` file. No macOS artifacts are included.
+
 ## 5.2.17 - 2027-01
 
 ### Faster scrolling and reconnection over SSH

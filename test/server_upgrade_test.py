@@ -4,8 +4,10 @@ import configparser
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import socket
+import struct
 import sys
 import time
 
@@ -63,6 +65,16 @@ def run(stage):
     env = {'SUPERTERM_TESTING': '1', 'SUPERTERM_TEST_DAEMON_STAGE': stage}
     viewer = stlib.Client(home, args=['--session', 'demo'], env=env)
     other = None
+    observer = None
+    stream = b''
+
+    def read_output():
+        nonlocal stream
+        frame = stlib.read_frame(observer, timeout=6)
+        assert frame is not None, 'observer disconnected during upgrade'
+        if frame[0] == stlib.FRAME_OUTPUT and frame[1] == 1:
+            stream += frame[2]
+
     try:
         assert viewer.wait_until(lambda s: '[+]' in s)
         start = metadata()
@@ -101,6 +113,21 @@ def run(stage):
                 check('busy daemon refuses transfer', r.returncode == 1
                       and 'busy' in r.stderr and exe.stat().st_ino == original)
             time.sleep(.15)
+            observer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            observer.connect(str(sock))
+            observer.sendall(stlib.raw_frame(stlib.FRAME_ATTACH, -1,
+                struct.pack('<iiiii', stlib.attach_proto_ver(), 100, 28,
+                            stlib.ATTACH_CAP_EVENTS | stlib.ATTACH_CAP_TABS, 0)))
+            while True:
+                frame = stlib.read_frame(observer, timeout=6)
+                assert frame is not None
+                if frame[0] == stlib.FRAME_READY:
+                    break
+            send(2, 'n=0; while [ "$n" -lt 200 ]; do '
+                 'printf "UPGRADE_LINE_%04d\\n" "$n"; '
+                 'n=$((n+1)); sleep .01; done')
+            while b'UPGRADE_LINE_0000' not in stream:
+                read_output()
         result = cli('actualizar', 'demo')
         if stage:
             check('fault reported ' + stage, result.returncode == 1 and
@@ -109,6 +136,16 @@ def run(stage):
         else:
             check('new image actually executing', result.returncode == 0
                   and os.path.samefile(exe, app) and exe.stat().st_ino != original)
+            while b'UPGRADE_LINE_0199' not in stream:
+                read_output()
+            lines = [int(n) for n in re.findall(rb'UPGRADE_LINE_(\d{4})', stream)]
+            check('live output crosses exec without loss, duplication or reordering',
+                  lines == list(range(200)))
+            lines = [int(n) for n in re.findall(r'UPGRADE_LINE_(\d{4})', capture(2))]
+            check('server retains every streamed line in history',
+                  lines == list(range(200)))
+            observer.close()
+            observer = None
         now = metadata()
         check('daemon, birth, session and listener unchanged',
               all(now[key] == start[key] for key in ('pid', 'pid_identity', 'id', 'created'))
@@ -145,6 +182,12 @@ def run(stage):
         wait_text(1, 'AGAIN_' + first + '_FIRST')
         check('first shell retained variables', True)
         if not stage:
+            replace(RELEASE)
+            send(1, shlex.quote(str(app)) + ' actualizar demo; '
+                 'status=$?; printf "PANE_UPGRADE_%s_%s\\n" "$status" "$x"')
+            wait_text(1, r'PANE_UPGRADE_0_FIRST')
+            check('upgrade invoked inside its own pane keeps the session',
+                  os.path.samefile(exe, app) and metadata()['pid'] == pid)
             # A new child must still inherit the session chain after exec.
             assert cli('new', 'demo').returncode == 0
             send(2, 'echo CHAIN_$SUPERTERM_SESSION_CHAIN')
@@ -152,6 +195,8 @@ def run(stage):
             check('new pane gets original session identity', True)
             assert cli('close', 'demo:2').returncode == 0
     finally:
+        if observer:
+            observer.close()
         if other:
             other.close()
         if viewer:
