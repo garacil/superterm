@@ -91,11 +91,31 @@ entire session.
 ```
 superterm list [SESSION]         sessions table, or pane details of one
 superterm attach [SESSION]       attach the interactive terminal
+superterm upgrade SESSION        replace a running GNU/Linux server in place
 superterm kill SESSION           terminate a session and its programs
 superterm rename-session SESSION NEW_NAME
                                  rename a live session
 superterm --session NAME         name the session created at launch
 ```
+
+### Upgrade a running server on GNU/Linux
+
+Install the new executable by atomic replacement at the original path.
+Then run `superterm upgrade work` for the exact session named `work`.
+You may run it in one of its panes. The server keeps its PID, all tabs,
+terminal devices, SSH connections, scrollback and attached clients. Existing
+viewers keep their original code until they detach and reattach. Repeating
+the command with the same executable does nothing.
+
+Both server builds must support the same upgrade format. Published releases
+through 5.2.17 lack this feature. Leave those sessions running. There is no
+automatic restart or forced migration. The daemon checks the new executable
+against the invoking binary, rehearses the restore in a child, then replaces
+its own image. It retains the old executable for recovery if loading fails.
+The checkpoint uses a sealed anonymous memory file, limited to 512 MiB.
+The server pauses I/O during the transfer. Finish any drag, pending login,
+tab switch or history transfer and retry if busy. A missing confirmation
+means the outcome is unknown. Check the session before retrying.
 
 `list` prints NAME, PROFILE, PANES, CLIENTS and CREATED. PANES counts
 windows on the selected tab. With a session argument it lists that tab's
@@ -326,11 +346,26 @@ estable, usa una sesión independiente. Las órdenes `conectar`,
 ```
 superterm listar [SESION]        tabla de sesiones, o detalle de una
 superterm conectar [SESION]      conecta el terminal interactivo
+superterm actualizar SESION      actualiza el servidor en vivo en GNU/Linux
 superterm matar SESION           termina una sesión y sus programas
 superterm renombrar-sesion SESION NOMBRE
                                  renombra una sesión viva
 superterm --sesion NOMBRE        nombra la sesión creada al arrancar
 ```
+
+Instala el ejecutable nuevo mediante sustitución atómica en la misma ruta.
+Ejecuta `superterm actualizar trabajo` con el nombre exacto de la sesión.
+Puedes hacerlo desde una de sus ventanas. Se conservan el PID del servidor,
+las pestañas, las conexiones SSH, el historial y los clientes conectados.
+Los clientes cambian de versión al separarlos y volverlos a conectar.
+
+Ambos servidores deben admitir el mismo formato de actualización. Las
+versiones publicadas hasta la 5.2.17 carecen de esta función. Mantén abiertas
+esas sesiones. El servidor ensaya la restauración en un proceso aparte y
+conserva el ejecutable anterior para recuperarse si falla la carga. La copia
+temporal en memoria admite hasta 512 MiB. La entrada y la salida se pausan
+durante el cambio. Si la sesión está ocupada, termina la operación en curso y
+reintenta. Si falta la confirmación, comprueba el estado de la sesión.
 
 `listar` imprime NOMBRE, PERFIL, PANELES, CLIENTES y CREADA. PANELES
 cuenta las ventanas de la pestaña seleccionada. Al indicar una sesión,

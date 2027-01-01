@@ -11,7 +11,8 @@ unit st_pty;
 interface
 
 uses
-  Classes, SysUtils, BaseUnix, Unix, Termio, ctypes;
+  Classes, SysUtils, BaseUnix, Unix, Termio, ctypes
+  {$ifdef linux}, st_upgrade{$endif};
 
 const
   MAXREAD = 65536;
@@ -108,6 +109,10 @@ type
     procedure MarkReaped;
     procedure MarkExited;
     procedure QueryState;
+    {$ifdef linux}
+    procedure SaveUpgrade(S: TUpgradeStream);
+    procedure LoadUpgrade(S: TUpgradeStream);
+    {$endif}
   end;
 
   {$IFDEF DARWIN}
@@ -133,6 +138,9 @@ function ptsname(fd: cint): PAnsiChar; cdecl; external 'c' name 'ptsname';
 // attaching to an ancestor is the mirror that never ends, at any depth.
 function PaneSessionId: string;
 function PaneSessionChain: string;
+{$ifdef linux}
+procedure RestorePaneSessionId(const Id: string);
+{$endif}
 
 function FindChildProcs(ParentPid: TPid; out Children: array of TPid): integer;
 function ProcArgs(Pid: TPid): TStringArray;
@@ -253,6 +261,58 @@ end;
 
 var
   SessionIdCache: string = '';
+
+{$ifdef linux}
+procedure RestorePaneSessionId(const Id: string);
+begin
+  RequireUpgrade((SessionIdCache = '') and (Id <> ''), 'identity');
+  SessionIdCache := Id;
+end;
+
+procedure TPty.SaveUpgrade(S: TUpgradeStream);
+var
+  I: integer;
+begin
+  // Only runtime state. Never copy a launch template or an autologin
+  // secret. Refuse until startup and password delivery have completed.
+  RequireUpgrade(not FLaunchPending and (FPendingSecret = ''), 'busy');
+  RequireUpgrade(FAlive = (FMaster >= 0), 'descriptor');
+  S.PutInt(Ord(FAlive));
+  if FAlive then S.PutFd(FMaster);
+  S.PutInt(FPid);
+  S.PutBytes(FPidIdentity);
+  S.PutBytes(FPendingInput);
+  S.PutBytes(FShellBase);
+  S.PutBytes(TitleCmd);
+  S.PutBytes(TitleCwd);
+  S.PutInt(Length(TitleArgs));
+  for I := 0 to High(TitleArgs) do S.PutBytes(TitleArgs[I]);
+end;
+
+procedure TPty.LoadUpgrade(S: TUpgradeStream);
+var
+  I: integer;
+  St: Stat;
+begin
+  FAlive := S.Bounded(0, 1) <> 0;
+  if FAlive then
+  begin
+    FMaster := S.GetFd;
+    St := Default(Stat);
+    RequireUpgrade((FpFStat(FMaster, St) = 0) and FpS_ISCHR(St.st_mode),
+      'descriptor');
+  end;
+  FPid := S.GetInt;
+  FPidIdentity := S.GetBytes;
+  FPendingInput := S.GetBytes;
+  RequireUpgrade(Length(FPendingInput) <= PENDING_INPUT_MAX, 'format');
+  FShellBase := S.GetBytes;
+  TitleCmd := S.GetBytes;
+  TitleCwd := S.GetBytes;
+  SetLength(TitleArgs, S.Bounded(0, 65536));
+  for I := 0 to High(TitleArgs) do TitleArgs[I] := S.GetBytes;
+end;
+{$endif}
 
 function PaneSessionId: string;
 begin

@@ -1411,6 +1411,66 @@ begin
   Result := DoWinOp(Info, -1, WINOP_ORGANIZE, Extra, Reply);
 end;
 
+function CmdUpgrade(const Args: array of string): integer;
+var
+  Info: TSessionInfo;
+  {$ifdef linux}
+  Reply, Reason: string;
+  {$endif}
+begin
+  if (Length(Args) <> 1) or IsFlag(Args[0]) or (Args[0] = '') or
+     (Args[0] = '.') then
+  begin
+    ErrLn(T('superterm: usage: upgrade SESSION',
+      'superterm: uso: actualizar SESION'));
+    Exit(2);
+  end;
+  Result := ResolveSession(Args[0], False, Info);
+  if Result <> 0 then Exit;
+  if Info.Name <> Args[0] then
+  begin
+    ErrLn(T('superterm: use the exact session name',
+      'superterm: escribe el nombre exacto de la sesion'));
+    Exit(1);
+  end;
+  {$ifdef linux}
+  if UpgradeSession(Info, Reply) then
+  begin
+    WriteLn(Info.Name, ' (PID ', Info.Pid, '): superterm ', Reply);
+    Exit(0);
+  end;
+  Result := 1;
+  case Reply of
+    'unsupported': Reason := T(
+      'server does not support this live upgrade. Keep the session open.',
+      'el servidor no admite esta actualizacion en caliente. Manten la sesion abierta.');
+    'busy': Reason := T('session busy. Finish pending operations and retry.',
+      'sesion ocupada. Termina las operaciones pendientes y vuelve a intentarlo.');
+    'image': Reason := T(
+      'check the executable and its permissions at the original install path',
+      'comprueba el ejecutable y sus permisos en la ruta de instalacion original');
+    'rollback': Reason := T('restore failed. The previous server resumed.',
+      'fallo la restauracion. Se ha recuperado el servidor anterior.');
+    'size': Reason := T('checkpoint too large. The server is unchanged.',
+      'estado demasiado grande. El servidor sigue sin cambios.');
+    '':
+      begin
+        Result := 3;
+        Reason := T('no confirmation from the server. Check the session.',
+          'sin confirmacion del servidor. Comprueba la sesion.');
+      end;
+  else
+    Reason := T('upgrade refused. The server is unchanged.',
+      'actualizacion rechazada. El servidor sigue sin cambios.') + ' (' + Reply + ')';
+  end;
+  ErrLn('superterm: ' + Reason);
+  {$else}
+  ErrLn(T('superterm: live upgrade requires GNU/Linux',
+    'superterm: la actualizacion en caliente requiere GNU/Linux'));
+  Result := 1;
+  {$endif}
+end;
+
 // ---------------------------------------------------------------- dispatch
 
 const
@@ -1431,6 +1491,7 @@ const
   CLI_ATTACH = 14;
   CLI_VERSION = 15;
   CLI_RENAME_SESSION = 16;
+  CLI_UPGRADE = 17;
 
 // One alias table drives both execution and command-specific help.  Topic
 // aliases which are not executable commands remain in st_cli_help.
@@ -1453,6 +1514,7 @@ begin
     'attach', 'conectar': Result := CLI_ATTACH;
     'version': Result := CLI_VERSION;
     'rename-session', 'renombrar-sesion': Result := CLI_RENAME_SESSION;
+    'upgrade', 'actualizar': Result := CLI_UPGRADE;
   else
     Result := CLI_NONE;
   end;
@@ -1687,6 +1749,7 @@ begin
     CLI_ORGANIZE: rc := CmdOrganize(Rest);
     CLI_RENAME: rc := CmdRename(Rest);
     CLI_RENAME_SESSION: rc := CmdRenameSession(Rest);
+    CLI_UPGRADE: rc := CmdUpgrade(Rest);
     CLI_RESIZE: rc := CmdResize(Rest);
   end;
   AExitCode := rc;

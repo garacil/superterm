@@ -56,6 +56,7 @@ last in the row. At least one tab remains. Closing its final window with
 | --- | --- | --- |
 | Work on another tab | Click its label | Hidden terminals keep their processes, screen contents and scrollback. |
 | Leave and return later | `Ctrl-Q d`, then `superterm --attach NAME` | The running server keeps every tab alive, including when no viewer is attached. |
+| Update a compatible server on GNU/Linux | [`superterm upgrade NAME`](CLI.md#upgrade-a-running-server-on-gnulinux) | Install the new executable first. All tabs keep their live processes. |
 | Recreate a layout after shutdown | `Ctrl-Q l`, then choose the profile in **Sessions → New session** | A new server launches the programs and restores the saved arrangement. |
 | End a session | `Ctrl-Q x` in the last viewer, or `superterm kill NAME` | All tabs in that session close. The CLI command also closes a session with attached viewers. |
 

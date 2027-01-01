@@ -16,6 +16,7 @@ uses
   Classes, SysUtils,
   BaseUnix, Unix,
   IniFiles, Sockets, st_wclass, st_session, st_poll, st_cpu, st_os,
+  {$ifdef linux}st_upgrade,{$endif}
   st_config, st_profiles, st_layout, st_pty, st_screen, st_debug;
 
 const
@@ -96,6 +97,7 @@ const
   FRAME_HISTORY = 47;       // deferred immutable rows, newest to oldest
   FRAME_TAB_META = 48;      // FRAME_SESSION payload, same panels and screens
   FRAME_CTL_TABS = 46;     // all desktops as a profile, without screen data
+  FRAME_CTL_UPGRADE = 49;  // explicit local request, never a path
   TAB_CREATE = 1;
   TAB_SELECT = 2;
   TAB_RENAME = 3;
@@ -455,6 +457,7 @@ type
     Created: string;
     SocketPath: string;
     Legacy: boolean;   // old single socket ~/.superterm/session.sock
+    UpgradeFormat: integer;
     Id: string;        // session identity (see st_pty.PaneSessionChain)
     // ids of the sessions inside whose panes this session currently has a
     // client (the union of the attached clients' chains)
@@ -488,6 +491,10 @@ function SuggestSessionName(const ABase: string): string;
 // permanent close of a detached session via its socket (FRAME_CLOSE);
 // waits briefly and returns True only if the daemon really died
 function CloseSessionAt(const APath: string): boolean;
+{$ifdef linux}
+function UpgradeSession(const Info: TSessionInfo; out Reply: string): boolean;
+procedure ResumeServerUpgrade;
+{$endif}
 // Rename the session listening on APath. Returns '' on success, or the
 // daemon's reason for refusing. ANewName comes back sanitized in ASettled,
 // which is the name the session actually has afterwards.
@@ -793,6 +800,11 @@ type
 
   TDetachedSession = class(TTabState)
   private
+    {$ifdef linux}
+    FExecutable: string;
+    FResumeReply: cint;
+    FResumeRollback: boolean;
+    {$endif}
     FTabs: array of TTabState;
     FActiveTab: integer;
     FSocketPath: string;
@@ -849,6 +861,11 @@ type
     FWorkerResultHead: integer;
     FWorkerResultCount: integer;
     FWorkerResultBytes: integer;
+    {$ifdef linux}
+    procedure Upgrade(AIdx: integer; const Data: TByteArray);
+    procedure SaveUpgrade(S: TUpgradeStream; Reply: cint);
+    procedure LoadUpgrade(S: TUpgradeStream);
+    {$endif}
     function CreateListener: boolean;
     function OwnsSocketPath: boolean;
     function AttachedCount: integer;
@@ -1974,6 +1991,7 @@ begin
             Info.Profile := Ini.ReadString('session', 'profile', '');
             Info.PaneCount := Ini.ReadInteger('session', 'panes', 0);
             Info.Pid := Ini.ReadInteger('session', 'pid', 0);
+            Info.UpgradeFormat := Ini.ReadInteger('session', 'upgrade', 0);
             Info.Created := Ini.ReadString('session', 'created', '');
             Info.Id := Ini.ReadString('session', 'id', '');
             Info.ClientChains := Ini.ReadString('session', 'client_chains', '');
@@ -3622,6 +3640,10 @@ begin
   // later sidecar generations must carry the same birth identity even if a
   // transient process-information query would fail during an update.
   FPidIdentity := ProcBirthIdentity(OsGetPid);
+  {$ifdef linux}
+  FExecutable := FpReadLink('/proc/self/exe');
+  FResumeReply := -1;
+  {$endif}
   FListener := -1;
   FOwnsPanes := False;
   FWorkerCount := 0;
@@ -7442,6 +7464,10 @@ begin
   end;
 end;
 
+{$ifdef linux}
+{$I st_server_upgrade.inc}
+{$endif}
+
 procedure TDetachedSession.HandlePendingFrame(AIdx: integer; AKind: byte;
   APane: integer; const AData: TByteArray);
 var
@@ -7460,9 +7486,14 @@ begin
     FRAME_ATTACH:
       if not HandleAttach(AIdx, AKind, AData) then
         DropPending(AIdx);
-    FRAME_CTL_LIST..FRAME_CTL_INFO, FRAME_CTL_TABS:
+    FRAME_CTL_LIST..FRAME_CTL_INFO, FRAME_CTL_TABS, FRAME_CTL_UPGRADE:
       begin
-        HandleControlFrame(Fd, AKind, APane, AData);
+        {$ifdef linux}
+        if AKind = FRAME_CTL_UPGRADE then
+          Upgrade(AIdx, AData)
+        else
+        {$endif}
+          HandleControlFrame(Fd, AKind, APane, AData);
         if (FPending[AIdx].Fd = Fd) then
         begin
           FPending[AIdx].CloseAfterWrite := True;
@@ -8421,6 +8452,10 @@ begin
       Ini.WriteInteger('session', 'attached', AttachedCount);
       Ini.WriteInteger('session', 'pid', OsGetPid);
       Ini.WriteString('session', 'pid_identity', FPidIdentity);
+      Ini.WriteString('session', 'server_version', SUPERTERM_VERSION);
+      {$ifdef linux}
+      if FExecutable <> '' then Ini.WriteInteger('session', 'upgrade', UPGRADE_FORMAT);
+      {$endif}
       Ini.WriteInteger('session', 'cpus', FAvailableCPUs);
       Ini.WriteInteger('session', 'thread_limit', FThreadLimit);
       Ini.WriteInteger('session', 'threads', 1 + FWorkerCount);
@@ -8678,13 +8713,26 @@ begin
   // READY: this process is then their real parent and ReapChildren is the one
   // and only waitpid owner. Classic detach reaches this point with live PTYs
   // and is deliberately left unchanged.
-  if not SpawnInitialPanes then
+  if {$ifdef linux}(FResumeReply < 0) and {$endif}not SpawnInitialPanes then
     raise EInOutError.Create('could not start every initial session pane');
   StartPaneWorkers;
   WriteSidecar;
   SignalReady(AReadyFd, True);
   Poller := TSuperPoll.Create;
   try
+    {$ifdef linux}
+    if FResumeReply >= 0 then
+    begin
+      // Only the restored reactor can acknowledge successful adoption.
+      FPending[0].Fd := FResumeReply;
+      FPending[0].Generation := NewConnectionGeneration;
+      FPending[0].CloseAfterWrite := True;
+      FPending[0].Deadline := GetTickCount64 + CONTROL_IDLE_TIMEOUT_MS;
+      if FResumeRollback then CtlReplyErr(FResumeReply, 'rollback')
+      else CtlReplyOk(FResumeReply, SUPERTERM_VERSION);
+      FResumeReply := -1;
+    end;
+    {$endif}
     while not FStop do
     begin
       // One bad iteration must not take the session with it. Before this, an
