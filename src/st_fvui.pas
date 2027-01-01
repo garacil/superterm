@@ -8491,6 +8491,8 @@ begin
   // actually uses can be re-entered, or leaving superterm never leaves it.
   if HostAlternateScreen then
     WriteRaw(#27'[?1049h');
+  // Drop the fullscreen pane's character sets and insert mode before FV.
+  WriteRaw(#15#27'(B'#27')B'#27'[4l');
   if ButtonCount <> 0 then
     WriteRaw(#27'[0m'#27'[?7l'#27'[?25h' +
       #27']22;default'#27'\');

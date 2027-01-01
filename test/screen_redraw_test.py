@@ -17,7 +17,8 @@ import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 PROBE_SOURCE = os.path.join(ROOT, 'test', 'screen_redraw_probe.pas')
-CASES = 9
+CASES = 11
+SCREEN_CHECKS = 17
 failed = False
 
 
@@ -53,7 +54,7 @@ try:
         passed = [line for line in run.stdout.splitlines()
                   if line.endswith(': OK')]
         check('every case redraws and continues identically',
-              run.returncode == 0 and len(passed) == 2 * CASES)
+              run.returncode == 0 and len(passed) == 2 * CASES + SCREEN_CHECKS)
 finally:
     shutil.rmtree(build, ignore_errors=True)
 
