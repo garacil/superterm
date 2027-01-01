@@ -37,12 +37,13 @@ function TakeKeyInfo(out AKey: TKeyInfo): boolean;
 // CaptureConsoleCursor issues CSI 6 n before the keyboard driver starts. A
 // slow host may answer only after startup; arm one pending CPR so CSI r;c R
 // is consumed as a terminal reply rather than decoded as CSI-F3.
-procedure ArmCursorPositionReply;
+procedure ArmCursorPositionReply(Pair: Boolean = False);
 procedure CompleteCursorPositionReply;
 // Read one CPR synchronously during video initialisation, remove only its
 // protocol bytes and defer every interleaved key/mouse byte for the normal
-// decoder. st_video calls this once before and once after its concealed probe.
-function ReadCursorPositionReply(out ARow, ACol: integer): boolean;
+// decoder. In pair mode also consume and validate the preceding home CPR.
+function ReadCursorPositionReply(out ARow, ACol: integer;
+  Pair: Boolean = False): boolean;
 // Bracketed paste arrives as one payload instead of thousands of unrelated
 // key events. The application drains this queue from Idle and routes each
 // item to the focused pane.
@@ -107,7 +108,7 @@ var
   PasteQueue: array[0..HOST_PASTE_QUEUE - 1] of RawByteString;
   PasteHead: integer = 0;
   PasteTail: integer = 0;
-  CursorReplyPending: boolean = False;
+  CursorRepliesPending: Byte = 0;
   DeferredInput: RawByteString = '';
   DeferredPos: integer = 1;
   MQ: array[0..MOUSE_QUEUE - 1] of TMouseEvent;
@@ -120,17 +121,14 @@ var
   LastKey: TKeyInfo;
   LastKeyFresh: boolean = False;
 
-procedure ArmCursorPositionReply;
+procedure ArmCursorPositionReply(Pair: Boolean);
 begin
-  // Queries are strictly sequential: a timeout aborts the probing sequence,
-  // so there can be only one legitimate late answer. Saturating at one also
-  // prevents an accidental double arm from swallowing a later real F3.
-  CursorReplyPending := True;
+  CursorRepliesPending := 1 + Ord(Pair);
 end;
 
 procedure CompleteCursorPositionReply;
 begin
-  CursorReplyPending := False;
+  if CursorRepliesPending > 0 then Dec(CursorRepliesPending);
 end;
 
 procedure AppendDeferredInput(const S: RawByteString);
@@ -149,7 +147,8 @@ begin
   DeferredInput := DeferredInput + S;
 end;
 
-function ReadCursorPositionReply(out ARow, ACol: integer): boolean;
+function ReadCursorPositionReply(out ARow, ACol: integer;
+  Pair: Boolean): boolean;
 const
   PROBE_TIMEOUT_MS = 200;
   PROBE_MAX_READS = 64;
@@ -159,7 +158,7 @@ var
   State: TProbeState;
   Candidate, Kept: RawByteString;
   Row, Col: integer;
-  Found: boolean;
+  Found, ValidOrigin: boolean;
   Reads, I, J, N, B, WaitMs: integer;
   NowTick, LastTick, Deadline: QWord;
   Fds: TFDSet;
@@ -175,6 +174,14 @@ var
   procedure AcceptReport;
   begin
     CompleteCursorPositionReply;
+    if Pair then
+    begin
+      // The first reply belongs to CUP home. Consume the second even
+      // when the baseline is invalid so it cannot become a keyboard event.
+      ValidOrigin := (Row = 1) and (Col = 1);
+      Pair := False;
+      Exit;
+    end;
     if not Found then
     begin
       ARow := Row;
@@ -287,6 +294,7 @@ begin
   Row := 0;
   Col := 0;
   Found := False;
+  ValidOrigin := True;
 
   // Bytes buffered before this query cannot be its reply. Preserve them
   // literally and scan only newly read descriptor bytes; re-parsing old input
@@ -356,7 +364,7 @@ begin
   if Candidate <> '' then
     Kept := Kept + Candidate;
   AppendDeferredInput(Kept);
-  Result := Found;
+  Result := Found and ValidOrigin;
 end;
 
 procedure QueueHostPaste(const AText: RawByteString);
@@ -1080,10 +1088,10 @@ begin
   // emitted arms this one-shot swallow. Keep it armed after the synchronous
   // read times out: otherwise a genuinely late baseline becomes F3 and opens
   // a phantom pane. The ambiguity is unavoidable, but at most one such key
-  // can be consumed, and only when the terminal never answers its own DSR.
+  // can be consumed per DSR, only if the terminal never answers it.
   if (AnsiChar(c) = 'R') and (idx = 1) and seen[0] and seen[1] and
      (nums[0] > 0) and (nums[1] > 0) and
-     CursorReplyPending then
+     (CursorRepliesPending > 0) then
   begin
     CompleteCursorPositionReply;
     Exit;
@@ -1280,6 +1288,8 @@ begin
   begin
     TioSaved := True;
     T := SavedTio;
+    // Pane output already carries its own CR/LF. KDone restores c_oflag.
+    T.c_oflag := T.c_oflag and (not OPOST);
     T.c_lflag := T.c_lflag and (not (ICANON or ECHO or ISIG or IEXTEN));
     T.c_iflag := T.c_iflag and
       (not (IXON or IXOFF or ICRNL or INLCR or IGNCR or ISTRIP or BRKINT));
