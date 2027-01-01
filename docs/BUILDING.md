@@ -92,7 +92,7 @@ For a user-local installation:
 ```sh
 ./configure \
   --prefix="$HOME/.local" \
-  --sysconfdir="$HOME/.config/superterm"
+  --sysconfdir="$HOME/.config"
 ```
 
 Useful overrides:
@@ -287,7 +287,11 @@ The installation contains:
 - Every Markdown file under `docs/`, including `SSH_SERVER.md`.
 - `SYSCONFDIR/superterm/superterm.ini.example`, only when no example exists.
 
-An existing configuration is never overwritten by `make install`.
+`make install` preserves an existing configuration or example. The binary
+reads system classes and profiles from `SYSCONFDIR/superterm/superterm.ini`.
+If the supplied directory already ends in `/superterm`, it is used directly.
+`SUPERTERM_INI` overrides the compiled path. `DESTDIR` only affects staging.
+Automatic Makefile regeneration keeps the chosen paths and tools.
 
 On a genuinely configuration-free first start, the compiled workspace default
 is a `120x50` logical desktop with the Alien hacker background, monochrome UI,
@@ -303,7 +307,7 @@ For a user-local install:
 
 ```sh
 ./configure --prefix="$HOME/.local" \
-  --sysconfdir="$HOME/.config/superterm"
+  --sysconfdir="$HOME/.config"
 make install
 ```
 

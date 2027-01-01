@@ -10,6 +10,7 @@ DESTDIR ?=
 PREFIX := @PREFIX@
 BINDIR := @BINDIR@
 SYSCONFDIR := @SYSCONFDIR@
+CONFIGDIR := @CONFIGDIR@
 DOCDIR := @DOCDIR@
 DATADIR := @DATADIR@
 
@@ -27,7 +28,7 @@ TEST_TARGET := $(PROJECT_DIR)/bin/superterm-test
 # warning, note, or hint fatal. The only suppressed messages are FPC 11030 and
 # 11031, which describe the compiler reading its own global configuration and
 # are not source diagnostics.
-BASE_FLAGS := -Mobjfpc -Sh -Sewnh -vewnh -vm11030,11031 \
+BASE_FLAGS := -dST_CONFIGURED -Mobjfpc -Sh -Sewnh -vewnh -vm11030,11031 \
   -Fu$(PROJECT_DIR)/vendor/fv322 \
   -FU$(UNITDIR) \
   -FE$(PROJECT_DIR)/bin
@@ -180,10 +181,11 @@ test: release test-runtime
 # install path (the desktop backgrounds directory) silently went missing.
 Makefile: $(PROJECT_DIR)/Makefile.in $(PROJECT_DIR)/configure
 	@printf '%s\n' "Makefile.in or configure changed; re-running ./configure"
-	@cd "$(PROJECT_DIR)" && ./configure
+	@cd "$(PROJECT_DIR)" && ./configure --prefix="$(PREFIX)" --bindir="$(BINDIR)" \
+		--sysconfdir="$(SYSCONFDIR)" --with-fpc="$(FPC)" --with-python="$(PYTHON)"
 
 install: release
-	@mkdir -p "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(DOCDIR)" "$(DESTDIR)$(SYSCONFDIR)/superterm"
+	@mkdir -p "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(DOCDIR)" "$(DESTDIR)$(CONFIGDIR)"
 	install -m 0755 "$(SUPERTERM_BIN)" "$(DESTDIR)$(BINDIR)/superterm"
 	install -m 0644 "$(PROJECT_DIR)/README.md" "$(DESTDIR)$(DOCDIR)/README.md"
 	@for doc in "$(PROJECT_DIR)"/docs/*.md; do \
@@ -195,11 +197,12 @@ install: release
 		install -m 0644 "$$art" "$(DESTDIR)$(DATADIR)/backgrounds/$$(basename "$$art")"; \
 	done
 	@printf '%s\n' "Desktop backgrounds installed in $(DATADIR)/backgrounds"
-	@if [ ! -f "$(DESTDIR)$(SYSCONFDIR)/superterm/superterm.ini" ]; then \
+	@if [ ! -f "$(DESTDIR)$(CONFIGDIR)/superterm.ini" ] && \
+	    [ ! -f "$(DESTDIR)$(CONFIGDIR)/superterm.ini.example" ]; then \
 		install -m 0644 "$(PROJECT_DIR)/examples/superterm.ini.example" \
-			"$(DESTDIR)$(SYSCONFDIR)/superterm/superterm.ini.example"; \
+			"$(DESTDIR)$(CONFIGDIR)/superterm.ini.example"; \
 	else \
-		printf '%s\n' "Keeping existing $(SYSCONFDIR)/superterm/superterm.ini"; \
+		printf '%s\n' "Keeping existing configuration or example in $(CONFIGDIR)"; \
 	fi
 
 uninstall:
@@ -224,7 +227,7 @@ uninstall:
 	@for doc in "$(PROJECT_DIR)"/docs/*.md; do \
 		rm -f "$(DESTDIR)$(DOCDIR)/$$(basename "$$doc")"; \
 	done
-	rm -f "$(DESTDIR)$(SYSCONFDIR)/superterm/superterm.ini.example"
+	rm -f "$(DESTDIR)$(CONFIGDIR)/superterm.ini.example"
 	rm -rf "$(DESTDIR)$(DATADIR)/backgrounds"
 
 install-deps:
@@ -256,12 +259,12 @@ clean:
 	rm -f "$(PROJECT_DIR)"/bin/*
 
 distclean: clean
-	rm -f "$(PROJECT_DIR)/Makefile" "$(PROJECT_DIR)/config.status"
+	rm -f "$(PROJECT_DIR)/Makefile" "$(PROJECT_DIR)/config.status" "$(PROJECT_DIR)/src/st_sysconfig.inc"
 
 info:
 	@printf 'FPC:       %s\n' "$(FPC)"
 	@printf 'Mode:      %s\n' "$(MODE)"
 	@printf 'Target:    %s\n' "$(TARGET)"
 	@printf 'Prefix:    %s\n' "$(PREFIX)"
-	@printf 'Config:    %s\n' "$(SYSCONFDIR)/superterm"
+	@printf 'Config:    %s\n' "$(CONFIGDIR)"
 	@printf 'Docs:      %s\n' "$(DOCDIR)"

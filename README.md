@@ -570,7 +570,7 @@ Useful configure options:
 
 ```sh
 ./configure --prefix="$HOME/.local" \
-  --sysconfdir="$HOME/.config/superterm"
+  --sysconfdir="$HOME/.config"
 ./configure --with-fpc=/usr/local/bin/fpc
 ./configure --with-python=/usr/bin/python3
 ```
@@ -1071,7 +1071,7 @@ For a user-local install:
 
 ```sh
 ./configure --prefix="$HOME/.local" \
-  --sysconfdir="$HOME/.config/superterm"
+  --sysconfdir="$HOME/.config"
 make install
 ```
 
