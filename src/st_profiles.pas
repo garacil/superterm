@@ -291,13 +291,8 @@ begin
           PSpec.Cwd := Ini.ReadString(PSec, 'cwd', '');
           PSpec.Connect := Ini.ReadString(PSec, 'connect', '');
           PSpec.PostConnect := Ini.ReadString(PSec, 'postconnect', '');
-          // absent means "not stated", not "no history": the writer below
-          // only stores the key when it is greater than zero, so a missing
-          // key cannot mean a deliberate zero. Panes opened from a profile
-          // were getting no scrollback ring at all, so nothing was ever kept
-          // and the history was empty however much scrolled past.
-          PSpec.ScrollBack := Ini.ReadInteger(PSec, 'scrollback',
-            DEFAULT_SCROLLBACK);
+          // Zero inherits the class, then the global default, at spawn.
+          PSpec.ScrollBack := Ini.ReadInteger(PSec, 'scrollback', 0);
           if PSpec.ScrollBack < 0 then
             PSpec.ScrollBack := 0;
           if PSpec.ScrollBack > MAX_SCROLLBACK then
@@ -547,7 +542,7 @@ var
   Ini: TIniFile;
 begin
   Profiles := nil;
-  Ini := TIniFile.Create(Stream);
+  Ini := TIniFile.Create(Stream, [ifoStripQuotes]);
   try
     ReadProfiles(Ini, coUser, Profiles);
     Result := (Length(Profiles) = 1) and Profiles[0].Tabs;

@@ -171,4 +171,67 @@ try:
 finally:
     client.close()
     stlib.close_all_daemons(home)
+
+# Start a profile with one disabled tab and no explicit pane rectangles.
+home = stlib.fresh_home('tab-classes')
+with open(home + '/.superterm/superterm.ini', 'w') as config:
+    config.write("""[ui]
+background=none
+language=en
+[session]
+server=always
+autosave=0
+autorestore=0
+default_profile=work
+[profile.work]
+tabs=1
+windows=normal,off,split,hist
+[class.small]
+scrollback=3
+cmd=seq 1 80
+[profile.work.window.normal]
+layout=V:500;L;L
+panes=a,b
+deskw=100
+deskh=30
+[profile.work.window.off]
+enabled=0
+layout=L
+panes=p
+[profile.work.window.off.pane.p]
+cmd=echo ACTIVO > "$HOME"/unexpected
+[profile.work.window.split]
+layout=V:500;L;L
+panes=a,b
+deskw=100
+deskh=30
+[profile.work.window.hist]
+layout=L
+panes=p
+[profile.work.window.hist.pane.p]
+class=small
+""")
+client = stlib.Client(home, args=['--session', 'fixture'], w=100, h=32)
+try:
+    def pane_info():
+        return stlib.run_cli(['list', 'fixture'], home).stdout.splitlines()[1:]
+
+    check('profile starts at its first enabled tab', wait_tab('normal'))
+    client.send(b'\x112', .6)
+    check('disabled tabs neither spawn a command nor consume a slot',
+          wait_tab('split') and 'off' not in status() and
+          not os.path.exists(home + '/unexpected'))
+    sizes = pane_info()
+    check('hidden panes use the split rectangles',
+          len(sizes) == 2 and '45x27' in sizes[0] and '46x27' in sizes[1])
+    client.send(b'\x113', .6)
+    check('hidden pane inherits class history', wait_tab('hist') and
+          pane_info()[0].split()[-2] == '3')
+    added = stlib.run_cli(['new', 'fixture', '--class', 'small'], home)
+    client.drain(.7)
+    check('new pane inherits class history', added.returncode == 0 and
+          len(pane_info()) == 2 and pane_info()[1].split()[-2] == '3')
+finally:
+    client.close()
+    stlib.close_all_daemons(home)
 stlib.report()

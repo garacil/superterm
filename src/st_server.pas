@@ -54,7 +54,7 @@ const
   // so they are never sent to it)
   FRAME_LAYOUT_EV = 26;    // same payload as FRAME_LAYOUT
   FRAME_KILLPANE_EV = 27;  // pane >= 0 closed; pane=-1 = whole workspace
-  FRAME_NEWPANE_EV = 28;   // At,NewIdx,PaneCount,Dir,Cols,Rows,Title,Term
+  FRAME_NEWPANE_EV = 28;   // At,NewIdx,PaneCount,Dir,Cols,Rows,Title,Term[,History]
   FRAME_RESIZE_EV = 29;    // Longint Cols,Rows (pane in header)
   FRAME_TITLE_EV = 30;     // string Title (pane in header)
   FRAME_FOCUS_EV = 31;     // focused pane (pane in header)
@@ -557,7 +557,7 @@ function DecodeLayoutPreviewBlob(const Data: TByteArray;
 // decodes the FRAME_NEWPANE_EV payload
 function DecodeNewPaneEv(const Data: TByteArray; out AAt, ANewIdx,
   APaneCount: Longint; out ADir: byte; out ACols, ARows: Longint;
-  out ATitle, ATerm: string): boolean;
+  out ATitle, ATerm: string; out AHistory: Longint): boolean;
 
 var
   AttachRequested: boolean = False;
@@ -917,7 +917,7 @@ type
       const AData: TByteArray);
     function SpawnPaneForSpec(const AClass, ACmd, ACwd: string;
       var ACols, ARows: integer; out APty: TPty; out ATerm: string;
-      out ADefTitle: string; UseSize: boolean = False;
+      out ADefTitle: string; out AHistory: integer; UseSize: boolean = False;
       const Post: string = ''; const Connect: string = ''): boolean;
     procedure ClearTab(T: TTabState);
     function BuildTab(const W: TProfileWindowSpec): TTabState;
@@ -2306,7 +2306,7 @@ end;
 
 function DecodeNewPaneEv(const Data: TByteArray; out AAt, ANewIdx,
   APaneCount: Longint; out ADir: byte; out ACols, ARows: Longint;
-  out ATitle, ATerm: string): boolean;
+  out ATitle, ATerm: string; out AHistory: Longint): boolean;
 var
   Stream: TMemoryStream;
 begin
@@ -2319,6 +2319,7 @@ begin
   ARows := 0;
   ATitle := '';
   ATerm := '';
+  AHistory := DEFAULT_SCROLLBACK;
   if Length(Data) < 3 * SizeOf(Longint) + 1 + 2 * SizeOf(Longint) then
     Exit;
   Stream := TMemoryStream.Create;
@@ -2335,6 +2336,8 @@ begin
       Exit;
     if not ReadTailString(Stream, ATerm) then
       Exit;
+    if Stream.Size - Stream.Position >= SizeOf(AHistory) then
+      Stream.ReadBuffer(AHistory, SizeOf(AHistory));
     Result := True;
   finally
     Stream.Free;
@@ -6013,7 +6016,7 @@ end;
 // without FreeVision: wcSSH -> structured argv; rest -> composed command
 function TDetachedSession.SpawnPaneForSpec(const AClass, ACmd, ACwd: string;
   var ACols, ARows: integer; out APty: TPty; out ATerm: string;
-  out ADefTitle: string; UseSize: boolean;
+  out ADefTitle: string; out AHistory: integer; UseSize: boolean;
   const Post, Connect: string): boolean;
 var
   CIdx, ReqCols, ReqRows, OuterW, OuterH: integer;
@@ -6025,6 +6028,7 @@ begin
   APty := nil;
   ATerm := '';
   ADefTitle := '';
+  AHistory := DEFAULT_SCROLLBACK;
   // Classes can be created or edited while this daemon remains alive.  A
   // cached definition would spawn the old command/size (or reject a newly
   // added class), so pane creation deliberately reloads this small config
@@ -6038,6 +6042,8 @@ begin
     if CIdx < 0 then
       Exit;
     ATerm := FCtlClasses[CIdx].Name;
+    if FCtlClasses[CIdx].ScrollBack > 0 then
+      AHistory := FCtlClasses[CIdx].ScrollBack;
     // default title of the class (mirror of StartPaneEx in the UI)
     if FCtlClasses[CIdx].Title <> '' then
       ADefTitle := FCtlClasses[CIdx].Title
@@ -6255,6 +6261,7 @@ function TDetachedSession.BuildTab(const W: TProfileWindowSpec): TTabState;
 var
   T: TTabState;
   I, History, Cols, Rows, LastIcon: integer;
+  Rects: array[0..MAX_PANES - 1] of st_layout.TRect;
   PS: TProfilePaneSpec;
   G: TPaneGeom;
   Title: string;
@@ -6273,8 +6280,14 @@ begin
     T.FLayout.Focused := T.FFocused;
     T.FDeskW := W.DeskW;
     T.FDeskH := W.DeskH;
+    if not IsDesktopSizeValid(T.FDeskW, T.FDeskH) then
+    begin
+      T.FDeskW := FDeskW;
+      T.FDeskH := FDeskH;
+    end;
     NormalizeDesktopSize(T.FDeskW, T.FDeskH);
     T.FGeomValid := True;
+    T.FLayout.ComputeRects(T.FDeskW, T.FDeskH, Rects);
     LastIcon := -1;
     for I := 0 to High(W.Panes) do
       if W.Panes[I].Minimized and (W.Panes[I].IconSlot > LastIcon) then
@@ -6289,8 +6302,15 @@ begin
       G.BY := PS.BY;
       G.BW := PS.BW;
       G.BH := PS.BH;
-      if G.BW <= 0 then G.BW := T.FDeskW;
-      if G.BH <= 0 then G.BH := T.FDeskH;
+      if (G.BW <= 0) or (G.BH <= 0) then
+      begin
+        G.BX := Rects[I].X;
+        G.BY := Rects[I].Y;
+        G.BW := Rects[I].W - 2;
+        G.BH := Rects[I].H - 1;
+        if G.BW < 8 then G.BW := 8;
+        if G.BH < 5 then G.BH := 5;
+      end;
       if (G.BW > MAX_SCREEN_COLS) or (G.BH > MAX_SCREEN_ROWS) or
          (Abs(Int64(G.BX)) > MAX_SCREEN_COLS) or
          (Abs(Int64(G.BY)) > MAX_SCREEN_ROWS) then Exit;
@@ -6312,9 +6332,8 @@ begin
         Rows := T.FDeskH - 2 - IconBandRows(T.FDeskW, T.FDeskH, LastIcon);
       end;
       if not SpawnPaneForSpec(PS.WClass, PS.Cmd, PS.Cwd, Cols, Rows,
-        T.FPanes[I], T.FTerms[I], Title, True, PS.PostConnect, PS.Connect) then Exit;
-      History := PS.ScrollBack;
-      if History <= 0 then History := DEFAULT_SCROLLBACK;
+        T.FPanes[I], T.FTerms[I], Title, History, True, PS.PostConnect, PS.Connect) then Exit;
+      if PS.ScrollBack > 0 then History := PS.ScrollBack;
       T.FScreens[I] := TScreen.Create(Cols, Rows, History);
       G.Cols := Cols;
       G.Rows := Rows;
@@ -6338,7 +6357,17 @@ var
   Windows: TProfileWindowArray;
 begin
   if (P < 0) or (P > High(Profiles)) or not Profiles[P].Tabs then Exit;
-  Windows := Profiles[P].Windows;
+  // The UI passes the active index in the original, unfiltered profile.
+  Windows := nil;
+  J := -1;
+  for I := 0 to High(Profiles[P].Windows) do
+    if Profiles[P].Windows[I].Enabled then
+    begin
+      if I = Active then J := Length(Windows);
+      SetLength(Windows, Length(Windows) + 1);
+      Windows[High(Windows)] := Profiles[P].Windows[I];
+    end;
+  Active := J;
   if (Active < 0) or (Active > High(Windows)) or
      (Length(Windows) > MAX_TABS) then
     raise EInOutError.Create('invalid active tab or tab count');
@@ -6499,7 +6528,7 @@ function TDetachedSession.DoNewPane(AOwner, AAt: integer; ADir: byte;
   out AErr: string): boolean;
 var
   Cols, Rows, L, PC: Longint;
-  OldCount, j, RollbackIdx: integer;
+  OldCount, j, RollbackIdx, History: integer;
   NewPty: TPty;
   NewScreen: TScreen;
   TermS, DefTitle, NewTitle: string;
@@ -6565,7 +6594,7 @@ begin
     TermS := '';
     DefTitle := '';
     if not SpawnPaneForSpec(AClass, ACmd, ACwd, Cols, Rows, NewPty,
-      TermS, DefTitle) then
+      TermS, DefTitle, History) then
     begin
       if AClass <> '' then
         AErr := 'unknown class or spawn failed'
@@ -6573,7 +6602,7 @@ begin
         AErr := 'spawn failed';
       Exit;
     end;
-    NewScreen := TScreen.Create(Cols, Rows, DEFAULT_SCROLLBACK);
+    NewScreen := TScreen.Create(Cols, Rows, History);
     if ATitle <> '' then
       NewTitle := ' ' + ATitle
     else if DefTitle <> '' then
@@ -6609,6 +6638,8 @@ begin
       Meta.WriteBuffer(Rows, SizeOf(Rows));
       WriteString(Meta, NewTitle);
       WriteString(Meta, TermS);
+      L := NewScreen.MaxScrollBack;
+      Meta.WriteBuffer(L, SizeOf(L));
       Data := nil;
       SetLength(Data, Meta.Size);
       Meta.Position := 0;

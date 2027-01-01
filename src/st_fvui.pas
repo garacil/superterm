@@ -9782,7 +9782,7 @@ var
   At, NewIdx, PC, Cols, Rows: Longint;
   Dir: byte;
   TitleS, TermS: string;
-  OldCount, j, OuterW, OuterH: integer;
+  OldCount, j, OuterW, OuterH, History: integer;
   SDir: TSplitDir;
   FinalRect: Objects.TRect;
   Slot: st_layout.TRect;
@@ -9790,7 +9790,7 @@ begin
   if CopyMode then
     EndCopyMode(False);
   if not DecodeNewPaneEv(AData, At, NewIdx, PC, Dir, Cols, Rows,
-    TitleS, TermS) then
+    TitleS, TermS, History) then
     Exit;
   if (Lay.PaneCount + 1 <> PC) or (PC > MAX_PANES) or
      ((Lay.PaneCount > 0) and ((At < 0) or (At >= Lay.PaneCount))) then
@@ -9841,7 +9841,7 @@ begin
   Win[NewIdx] := nil;
   PaneTerm[NewIdx] := FindWindowClass(TermS);
   PaneConnect[NewIdx] := '';
-  Scr[NewIdx] := TScreen.Create(Cols, Rows, DEFAULT_SCROLLBACK);
+  Scr[NewIdx] := TScreen.Create(Cols, Rows, History);
   if Trim(TitleS) = '' then
     TitleS := UiText('session pane', 'panel de sesion');
   // Cols/Rows are already the daemon-resolved class/global properties.  Build

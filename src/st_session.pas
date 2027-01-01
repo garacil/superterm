@@ -42,6 +42,15 @@ function LoadLayoutString(const Nodes: string; out Lay: TLayout;
 
 implementation
 
+// TIniFile trims the value before removing one matching quote pair.
+function SessionValue(const V: string): string;
+begin
+  Result := V;
+  if (Trim(V) <> V) or ((Length(V) >= 2) and
+     (V[1] in [#39, '"']) and (V[1] = V[Length(V)])) then
+    Result := '"' + V + '"';
+end;
+
 procedure SerializeNode(N: TNode; SL: TStringList);
 var
   T: string;
@@ -115,6 +124,7 @@ begin
   if FileExists(TempName) then
     DeleteFile(TempName);
   Ini := TIniFile.Create(TempName);
+  Ini.CacheUpdates := True;
   SL := TStringList.Create;
   try
     SerializeNode(Lay.Root, SL);
@@ -132,11 +142,11 @@ begin
     for i := 0 to High(Panes) do
     begin
       Sec := 'pane' + IntToStr(i);
-      Ini.WriteString(Sec, 'cmd', Panes[i].Cmd);
-      Ini.WriteString(Sec, 'cwd', Panes[i].Cwd);
-      Ini.WriteString(Sec, 'term', Panes[i].Term);
+      Ini.WriteString(Sec, 'cmd', SessionValue(Panes[i].Cmd));
+      Ini.WriteString(Sec, 'cwd', SessionValue(Panes[i].Cwd));
+      Ini.WriteString(Sec, 'term', SessionValue(Panes[i].Term));
       if Panes[i].Title <> '' then
-        Ini.WriteString(Sec, 'title', Panes[i].Title);
+        Ini.WriteString(Sec, 'title', SessionValue(Panes[i].Title));
       if (Panes[i].BW > 0) and (Panes[i].BH > 0) then
       begin
         Ini.WriteInteger(Sec, 'bx', Panes[i].BX);
@@ -157,7 +167,7 @@ begin
         Ini.WriteInteger(Sec, 'fullscreen', 1);
       Ini.WriteInteger(Sec, 'argc', Length(Panes[i].Args));
       for j := 0 to High(Panes[i].Args) do
-        Ini.WriteString(Sec, 'arg' + IntToStr(j), Panes[i].Args[j]);
+        Ini.WriteString(Sec, 'arg' + IntToStr(j), SessionValue(Panes[i].Args[j]));
     end;
     Ini.UpdateFile;
     // Session data may contain commands, paths, and terminal identities.
