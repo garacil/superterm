@@ -78,6 +78,12 @@ check('restore redraws a window frame',
 
 # Fill the pane with distinct rows. One more line must shift the interior
 # and preserve the window frame without retransmitting the entire grid.
+# The daemon periodically replaces the directory title with the foreground
+# command. Pin the title before launching Python so this independent redraw
+# cannot fall between our two snapshots or count towards the scroll budget.
+rename = stlib.run_cli(['rename', '.', 'Scroll fixture'], HOME)
+check('scroll fixture has a fixed title', rename.returncode == 0 and
+      c.wait_until(lambda t: 'Scroll fixture' in c.screen.display[1], 5))
 with open(os.path.join(HOME, 'shift.py'), 'w') as f:
     f.write("""import os, tty
 tty.setraw(0)
