@@ -26,6 +26,7 @@ import pty
 import pwd
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -84,6 +85,14 @@ LINUX_PRIVSEP_PATH = '/run/sshd'
 LINUX_PRIVSEP_ERROR = (
     'superterm ssh-server: sshd rejected generated configuration (-t): '
     'Missing privilege separation directory: /run/sshd')
+
+# The server executes its original install path during upgrade. Work on a
+# disposable image so that neither the checkout binary nor a live user's
+# installation is replaced by this integration test.
+if sys.platform.startswith('linux'):
+    private_image = os.path.join(HOME, 'superterm')
+    shutil.copy2(stlib.BIN, private_image)
+    stlib.BIN = private_image
 
 
 def executable(candidates):
@@ -646,7 +655,7 @@ def wait_for(predicate, clients=(), timeout=10.0):
     return predicate()
 
 
-def wait_listener(proc, timeout=8.0):
+def wait_listener(proc, timeout=8.0, port=None):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if proc.poll() is not None:
@@ -654,7 +663,7 @@ def wait_listener(proc, timeout=8.0):
         probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             probe.settimeout(0.2)
-            if probe.connect_ex(('127.0.0.1', PORT)) == 0:
+            if probe.connect_ex(('127.0.0.1', PORT if port is None else port)) == 0:
                 return True
         finally:
             probe.close()
@@ -765,6 +774,125 @@ def show_sshd_tail():
     if tail:
         print('\n--- isolated sshd diagnostic tail ---')
         print(tail)
+
+
+def live_upgrade(first, second, policy):
+    """Keep two real SSH viewers and an outgoing SSH shell across exec."""
+    port = free_port()
+    config = os.path.join(SSHD_ROOT, 'sshd_config.outgoing-test')
+    # A second, isolated listener supplies a plain interactive remote shell.
+    # The primary listener retains its generated ForceCommand unchanged.
+    outgoing = re.sub(r'^ListenAddress .+$',
+                      f'ListenAddress 127.0.0.1:{port}', policy,
+                      flags=re.MULTILINE)
+    outgoing = re.sub(r'^PidFile .+$',
+                      'PidFile ' + os.path.join(SSHD_ROOT, 'outgoing.pid'),
+                      outgoing, flags=re.MULTILINE)
+    outgoing = re.sub(r'^ForceCommand .+$', 'ForceCommand /bin/sh -i',
+                      outgoing, flags=re.MULTILINE)
+    with open(config, 'w', encoding='utf-8') as stream:
+        stream.write(outgoing)
+        stream.write('SetEnv HOME=' + HOME + '\n')
+    os.chmod(config, 0o600)
+    syntax = subprocess.run([SSHD, '-t', '-f', config],
+                            capture_output=True, text=True, timeout=30)
+    check('outgoing SSH fixture config accepted', syntax.returncode == 0)
+    if syntax.returncode:
+        print(syntax.stderr)
+        return
+    proc = None
+    identity = ''
+    claims = {}
+    pane_created = False
+    log_path = os.path.join(HOME, 'outgoing-sshd.log')
+
+    def cli(*args):
+        return run_cli(args, HOME, env={'LANG': 'C'})
+
+    def remote_text():
+        return cli('capture', SESSION + ':2').stdout
+
+    try:
+        with open(log_path, 'wb') as log:
+            proc = subprocess.Popen([SSHD, '-D', '-e', '-f', config],
+                                    stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=log)
+        identity = stlib.register_process(proc.pid, 'upgrade-outgoing-sshd')
+        assert wait_listener(proc, port=port)
+        args = base_ssh_args()
+        args[args.index('-p') + 1] = str(port)
+        command = shlex.join(args + ['-tt', '127.0.0.1'])
+        created = cli('new', SESSION, '--cmd', command, '-t', 'Outgoing SSH')
+        pane_created = created.returncode == 0
+        assert pane_created, created.stderr
+        assert cli('send', SESSION + ':2',
+                   'remote_value=kept; printf "REMOTE_%s_%s\\n" '
+                   '"$$" "$remote_value"').returncode == 0
+        match = None
+
+        def remote_ready():
+            nonlocal match
+            match = re.search(r'REMOTE_(\d+)_kept', remote_text())
+            return bool(match)
+
+        assert wait_for(remote_ready, (first, second)), remote_text()
+        remote_pid = int(match[1])
+        remote_identity = stlib.process_identity(remote_pid)
+        assert remote_identity
+        remember_listener_descendants(proc.pid, identity, claims)
+        assert claims.get(remote_pid) == remote_identity
+        daemon, birth = session_daemon_claim()
+        image = f'/proc/{daemon}/exe'
+        old_inode = os.stat(image).st_ino
+        socket_inode = os.stat(session_path('.sock')).st_ino
+        viewer_ids = {c.pid: stlib.process_identity(c.pid)
+                      for c in (first, second)}
+        assert all(viewer_ids.values())
+        replacement = stlib.BIN + '.next'
+        shutil.copy2(stlib.BIN, replacement)
+        os.chown(replacement, ACCOUNT.pw_uid, ACCOUNT.pw_gid)
+        os.replace(replacement, stlib.BIN)
+        # The request comes from the authenticated account, just like a CLI
+        # opened in its SSH pane. The fixture's root controller is not the
+        # owner of this private executable after privilege descent.
+        result = subprocess.run(
+            [stlib.BIN, 'upgrade', SESSION],
+            env=dict(os.environ, HOME=HOME, TERM='xterm', LANG='C',
+                     SUPERTERM_INI=os.path.join(HOME, 'no-system.ini')),
+            user=ACCOUNT.pw_uid, group=ACCOUNT.pw_gid, extra_groups=[],
+            capture_output=True, text=True, timeout=30)
+        if result.returncode:
+            print('live SSH upgrade diagnostic:', result.stderr)
+        check('SSH daemon really executes replacement image',
+              result.returncode == 0 and os.path.samefile(image, stlib.BIN)
+              and os.stat(image).st_ino != old_inode)
+        check('SSH upgrade keeps daemon and listener identity',
+              session_daemon_claim() == (daemon, birth)
+              and stlib.process_identity(daemon) == birth
+              and os.stat(session_path('.sock')).st_ino == socket_inode)
+        assert cli('send', SESSION + ':2',
+                   'printf "AFTER_%s_%s\\n" "$$" "$remote_value"').returncode == 0
+        expected = f'AFTER_{remote_pid}_kept'
+        check('outgoing SSH keeps its original remote shell and variables',
+              wait_for(lambda: expected in remote_text(), (first, second))
+              and stlib.process_identity(remote_pid) == remote_identity)
+        check('both incoming SSH viewers remain connected and receive output',
+              wait_for(lambda: expected in first.text()
+                       and expected in second.text(), (first, second))
+              and all(stlib.process_identity(pid) == born
+                      for pid, born in viewer_ids.items())
+              and session_meta()['attached'] == 2)
+    finally:
+        if pane_created:
+            check('outgoing SSH pane closes normally',
+                  cli('close', SESSION + ':2').returncode == 0)
+            cli('focus', SESSION + ':1')
+            first.drain(.3)
+            second.drain(.3)
+        if proc is not None and identity:
+            remember_listener_descendants(proc.pid, identity, claims)
+            close_listener_descendants(proc.pid, identity, claims)
+        stop_exact(proc)
 
 
 def main():
@@ -1024,6 +1152,9 @@ cmd=echo SSH_TRANSPORT_READY; exec /bin/bash -i
             lambda: ('SSH_SHARED_OUTPUT' in first.text() and
                      'SSH_SHARED_OUTPUT' in second.text()),
             (first, second)))
+
+        if sys.platform.startswith('linux'):
+            live_upgrade(first, second, policy)
 
         # Kill exactly the local ssh client. TCP loss must close only its
         # viewer while the daemon and other viewer remain usable.

@@ -1039,6 +1039,7 @@ const
 var
   LastEmitTick: QWord = 0;
   RichScreen: array of TRichCell;   // overlay, persists across frames
+  EffNow: array of TEffCell;        // fully composited screen before encoding
   EffOld: array of TEffCell;        // previous frame's effective screen (delta)
   RichW: LongInt = 0;
   RichH: LongInt = 0;
@@ -1058,6 +1059,7 @@ begin
   RichH := ScreenHeight;
   SetLength(RichScreen, RichW * RichH);
   SetLength(EffOld, RichW * RichH);
+  SetLength(EffNow, RichW * RichH);
   for i := 0 to High(RichScreen) do
     RichScreen[i].Valid := False;
   // sentinel that never equals a real effective cell -> first frame after a
@@ -1762,9 +1764,99 @@ end;
 // hundreds of tiny writes the per-run approach produced into one segment,
 // which is what made moving/resizing windows feel laggy; the terminal also
 // paints the frame atomically (no tearing). Terminals without 2026 ignore it.
+// Compare entire composited rows. Allow a few stationary cells (scrollbar,
+// pointer) and repair those with the ordinary delta after moving the baseline.
+// The newly exposed row is always repainted.
+// DECSTBM + IND does not affect the status bar or rows outside the region.
+function ReuseScrolledRows(var Body: AnsiString): LongInt;
+var
+  Y, X, First, Base, Dirty, Repairs, N: LongInt;
+  Matches: Boolean;
+begin
+  Result := -1;
+  if not HostUtf8 or (ScreenWidth < 16) or (ScreenHeight < 4) then Exit;
+  First := -1;
+  for Y := 0 to ScreenHeight - 1 do
+  begin
+    Base := Y * ScreenWidth;
+    Matches := Y + 1 < ScreenHeight;
+    if Matches then
+    begin
+      Dirty := 0;
+      Repairs := 0;
+      for X := Base to Base + ScreenWidth - 1 do
+      begin
+        if not EffEqual(EffNow[X], EffOld[X + ScreenWidth]) then
+        begin
+          Inc(Repairs);
+          if Repairs > 4 then
+          begin
+            Matches := False;
+            Break;
+          end;
+        end;
+        if not EffEqual(EffNow[X], EffOld[X]) then Inc(Dirty);
+      end;
+      Matches := Matches and (Dirty >= 12 + Repairs * 8);
+    end;
+    if Matches then
+    begin
+      if First < 0 then First := Y;
+      Continue;
+    end;
+    if (First >= 0) and (Y - First >= 3) then
+    begin
+      // Repainting the exposed row can end on a different attribute than
+      // the original delta. Keep the pen left by its last printable cell.
+      if Result < 0 then
+        for X := High(EffNow) downto 0 do
+          if not EffNow[X].Skip and not EffEqual(EffNow[X], EffOld[X]) then
+          begin
+            Result := X;
+            Break;
+          end;
+      Body := Body + #27'[' + IntToStr(First + 1) + ';' + IntToStr(Y + 1) +
+        'r' + CursorPosition(0, Y) + #27'D'#27'[r';
+      N := (Y - First) * ScreenWidth;
+      // TEffCell stores its glyph inline (ShortString), no managed fields.
+      Move(EffOld[(First + 1) * ScreenWidth], EffOld[First * ScreenWidth],
+        N * SizeOf(TEffCell));
+      for X := Base to Base + ScreenWidth - 1 do
+      begin
+        EffOld[X].Skip := False;
+        EffOld[X].Glyph := #1;
+      end;
+    end;
+    First := -1;
+  end;
+end;
+
+// A short same-style ASCII gap costs less than an absolute cursor move.
+function GapBytes(AStart, AStop: LongInt; const Previous: TEffCell;
+  const Position: AnsiString): AnsiString;
+var
+  I: LongInt;
+  Cell: TEffCell;
+  Gap: ShortString;
+begin
+  Result := Position;
+  if (AStart >= AStop) or (AStop - AStart >= Length(Position)) or
+     Previous.Skip or Previous.Wide or Previous.ACS then Exit;
+  Gap := '';
+  Cell := Previous;
+  for I := AStart to AStop - 1 do
+  begin
+    Cell.Glyph := EffOld[I].Glyph;
+    if (Length(Cell.Glyph) <> 1) or (Cell.Glyph[1] < ' ') or
+       (Cell.Glyph[1] > '~') or not EffEqual(Cell, EffOld[I]) then Exit;
+    Gap := Gap + Cell.Glyph;
+  end;
+  Result := Gap;
+end;
+
 procedure WideUpdateScreen(Force: Boolean);
 var
-  X, Y, Index, Nx: LongInt;
+  X, Y, Index, Nx, GapStart, PenIndex: LongInt;
   VCell: TVideoCell;
   Eff: TEffCell;
   NeedMove, Shadowed, NShadow, OverlayHere, OverlayACS, ACSActive,
@@ -1837,7 +1929,6 @@ begin
   LastSGR := #0;   // impossible SGR: the first emitted cell always sets color
   for Y := 0 to ScreenHeight - 1 do
   begin
-    NeedMove := True;   // start of a row is always a discontinuity
     for X := 0 to ScreenWidth - 1 do
     begin
       Index := Y * ScreenWidth + X;
@@ -1946,6 +2037,18 @@ begin
       if SoftPointerShown and (Y = SoftPointerY) and (not Eff.Skip) and
          ((X = SoftPointerX) or (Eff.Wide and (X + 1 = SoftPointerX))) then
         InvertForPointer(Eff);
+      EffNow[Index] := Eff;
+    end;
+  end;
+  PenIndex := ReuseScrolledRows(Body);
+  for Y := 0 to ScreenHeight - 1 do
+  begin
+    NeedMove := True;
+    GapStart := -1;
+    for X := 0 to ScreenWidth - 1 do
+    begin
+      Index := Y * ScreenWidth + X;
+      Eff := EffNow[Index];
       // Force is IGNORED on purpose: FreeVision asks for a forced update from
       // TGroup.Redraw, which TGroup.ChangeBounds triggers on every step of a
       // window drag -- that resent all ~10k cells per mouse move (measured:
@@ -1954,7 +2057,8 @@ begin
       // when that stops being true the caller must say so via InvalidateFrame.
       if EffEqual(Eff, EffOld[Index]) then
       begin
-        NeedMove := True;   // skipped a cell: next change needs a reposition
+        if not NeedMove then GapStart := Index;
+        NeedMove := True;
         Continue;
       end;
       EffOld[Index] := Eff;
@@ -1963,12 +2067,17 @@ begin
       begin
         // wide-glyph continuation: the lead already advanced the cursor two
         // columns, so emit nothing and force the next change to reposition
+        GapStart := -1;
         NeedMove := True;
         Continue;
       end;
       if NeedMove then
       begin
-        Body := Body + CursorPosition(X, Y);
+        if GapStart > 0 then
+          Body := Body + GapBytes(GapStart, Index, EffOld[GapStart - 1],
+            CursorPosition(X, Y))
+        else
+          Body := Body + CursorPosition(X, Y);
         NeedMove := False;
         Inc(Runs);
       end;
@@ -1995,6 +2104,13 @@ begin
   // pane output or the shell that receives the terminal after superterm.
   if ACSActive then
     Body := Body + #27'(B';
+  if PenIndex >= 0 then
+  begin
+    Eff := EffNow[PenIndex];
+    if Eff.Rich then CurSGR := RichSGR(Eff.Fg, Eff.Bg, Eff.Flags)
+    else CurSGR := AttrSequence(Eff.Attr);
+    if CurSGR <> LastSGR then Body := Body + CurSGR;
+  end;
 
   if CursorX >= ScreenWidth then
     OutCursorX := ScreenWidth - 1
@@ -2117,33 +2233,46 @@ begin
   // Video.InitVideo has not yet performed its ClearScreen.  The marker is
   // concealed, and that imminent clear removes its cell before the first
   // application frame: no shared state and no visible screen are touched.
-  ArmCursorPositionReply;
-  WriteRaw(#27'[H'#27'[6n');
-  if not ReadCursorPositionReply(BaseRow, BaseCol) then
+  if GetEnvironmentVariable('SSH_TTY') <> '' then
   begin
-    if DebugActive then
-      DebugLog('video: encoding probe baseline timed out; keeping UTF-8');
-    Exit;
-  end;
-  if (BaseRow <> 1) or (BaseCol <> 1) then
+    // On SSH send both requests in one write. The ordered reply pair can
+    // arrive fragmented, in one read or interleaved with typed characters.
+    BaseRow := 1;
+    BaseCol := 1;
+    ArmCursorPositionReply(True);
+    WriteRaw(#27'[H'#27'[6n'#27'[8m'#$C2#$A3#27'[0m'#27'[6n');
+    if not ReadCursorPositionReply(AfterRow, AfterCol, True) then Exit;
+  end
+  else
   begin
-    if DebugActive then
-      DebugLog(Format('video: encoding probe invalid baseline=%d,%d',
-        [BaseRow, BaseCol]));
-    Exit;
-  end;
+    ArmCursorPositionReply;
+    WriteRaw(#27'[H'#27'[6n');
+    if not ReadCursorPositionReply(BaseRow, BaseCol) then
+    begin
+      if DebugActive then
+        DebugLog('video: encoding probe baseline timed out; keeping UTF-8');
+      Exit;
+    end;
+    if (BaseRow <> 1) or (BaseCol <> 1) then
+    begin
+      if DebugActive then
+        DebugLog(Format('video: encoding probe invalid baseline=%d,%d',
+          [BaseRow, BaseCol]));
+      Exit;
+    end;
 
-  // U+00A3 (C2 A3) is one cell in UTF-8.  Under a legacy single-byte code
-  // page such as ISO 8859-1 both bytes are printable characters, so the
-  // same wire bytes advance two cells.  Unlike box drawing, this glyph
-  // has no East-Asian ambiguous width and contains no C1 control byte.
-  ArmCursorPositionReply;
-  WriteRaw(#27'[8m'#$C2#$A3#27'[0m'#27'[6n');
-  if not ReadCursorPositionReply(AfterRow, AfterCol) then
-  begin
-    if DebugActive then
-      DebugLog('video: encoding probe result timed out; keeping UTF-8');
-    Exit;
+    // U+00A3 (C2 A3) is one cell in UTF-8.  Under a legacy single-byte code
+    // page such as ISO 8859-1 both bytes are printable characters, so the
+    // same wire bytes advance two cells.  Unlike box drawing, this glyph
+    // has no East-Asian ambiguous width and contains no C1 control byte.
+    ArmCursorPositionReply;
+    WriteRaw(#27'[8m'#$C2#$A3#27'[0m'#27'[6n');
+    if not ReadCursorPositionReply(AfterRow, AfterCol) then
+    begin
+      if DebugActive then
+        DebugLog('video: encoding probe result timed out; keeping UTF-8');
+      Exit;
+    end;
   end;
   if (AfterRow <> BaseRow) or (AfterCol <= BaseCol) or
      (AfterCol > ScreenWidth) then

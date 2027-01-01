@@ -804,7 +804,12 @@ function SystemConfigFile: string;
 begin
   Result := SysUtils.GetEnvironmentVariable('SUPERTERM_INI');
   if Result = '' then
-    Result := '/etc/superterm/superterm.ini';
+    Result :=
+      {$ifdef ST_CONFIGURED}
+      {$i st_sysconfig.inc}
+      {$else}
+      '/etc/superterm/superterm.ini';
+      {$endif}
 end;
 
 function ShellQuote(const S: string): string;

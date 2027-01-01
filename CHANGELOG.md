@@ -1,5 +1,64 @@
 # Changelog
 
+## 5.2.18 - 2027-01
+
+### Live server upgrades on GNU/Linux
+
+`upgrade SESSION` / `actualizar SESION` replaces a compatible live server
+while retaining windows on every tab, PTYs, running processes, SSH connections,
+history and connected viewers. The candidate rehearses restoration before the
+transfer. A controlled restore failure can return to the original executable.
+Sessions started without upgrade support keep running on their old server;
+this capability cannot be added retroactively to those processes.
+
+Remaining worker output is drained before checkpointing. Integration coverage
+checks 200 ordered lines across exec, invocation inside the same session, two
+incoming SSH viewers and the original outgoing SSH shell.
+
+### Independent profile launches and coverage
+
+- `--profile PROFILE [--session NAME]` creates an independent workspace and
+  preserves each pane's SSH command across profile saves and live upgrades.
+- The language regression uses a fresh HOME instead of reusing another run's
+  configuration lock. Contextual-help coverage exercises both upgrade aliases.
+- The operator guide documents return codes, compatibility, the checkpoint
+  limit, controlled recovery and the exact validation scope.
+
+See [live-upgrade operation](docs/LIVE_UPGRADE.md) and the
+[dated validation report](docs/validation/LIVE_UPGRADE_20270101.md) for tested
+revisions and the separate termination-fixture follow-up.
+
+This release publishes the GNU/Linux portable, Arch, Debian and RPM packages,
+each with a matching `.sha256` file. No macOS artifacts are included.
+
+## 5.2.17 - 2027-01
+
+### Faster scrolling and reconnection over SSH
+
+The windowed renderer reuses rows that move together and redraws the cells
+that differ. In a 200 × 50 SSH test, the median output per scrolled line
+fell from 8,326 to 378 bytes. Fullscreen passthrough preserves the original
+line endings, and SSH startup groups two cursor queries into one round trip.
+
+On reattach, the visible panes arrive first. Scrollback follows in blocks
+while the session accepts input and live output. Renaming or moving a tab
+updates its metadata without resending the screens. Start a new session
+with the updated executable to use these features. Existing sessions keep
+running on their original server.
+
+### Terminal, profiles and command line
+
+- Restore cursor position, colours and partial escape sequences across
+  reconnections. Fix terminal editing, DEC line drawing, wide and combining
+  characters, and copying concealed text.
+- Skip disabled tabs, restore split geometry, respect class scrollback
+  limits and preserve quoted arguments and surrounding spaces.
+- Preserve existing regular files on failed captures. Correct split
+  directions, literal arguments, numeric bounds and UTF-8 column widths.
+  Failed connections now return exit status 3.
+- Keep configured installation paths across rebuilds, preserve existing
+  configuration examples and honour SYSCONFDIR overrides during packaging.
+
 ## 5.2.16 - 2026-12
 
 ### Tabs within each session

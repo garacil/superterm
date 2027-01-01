@@ -8,8 +8,11 @@ undocumented Alt-PgUp, and a view that stays put while output keeps coming.
 import os
 import re
 import sys
+import socket
+import struct
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stlib
 from stlib import (Client, fresh_home, check, report, close_all_daemons,
                    session_sockets, run_cli)
 
@@ -184,6 +187,64 @@ if up and first() > 0:
     check('the bar still drives this pane after renumbering', first() < was)
 else:
     check('the bar still drives this pane after renumbering', False)
+
+# Compare the two protocol paths against the same immutable terminal.
+# Live access must precede the first history block. Verify every row arrives.
+c.send(b'\x11\x1b[4~', .3)
+c.send(b'seq 10001 18000\r', .5)
+check('large history is ready', c.wait_until(lambda s: '18000' in s, 5))
+c.drain(.3)
+total = int(run_cli(['list', name], home).stdout.splitlines()[1].split()[-2])
+check('large fixture created history', total >= 7900)
+
+
+def receive_snapshot(streaming):
+    caps = stlib.ATTACH_CAP_EVENTS | stlib.ATTACH_CAP_TABS
+    if streaming:
+        caps |= stlib.ATTACH_CAP_STREAM
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+        peer.connect(socks[0])
+        peer.sendall(stlib.raw_frame(stlib.FRAME_ATTACH, -1, struct.pack(
+            '<iiiii', stlib.attach_proto_ver(), W, H, caps, 0)))
+        assert stlib.read_frame(peer)[0] == stlib.FRAME_SESSION
+        kind, pane, grid = stlib.read_frame(peer)
+        assert kind == stlib.FRAME_SCREEN and pane == 0
+        assert stlib.read_frame(peer)[0] == stlib.FRAME_READY
+        if not streaming:
+            return len(grid)
+        rows = []
+        sizes = []
+        while len(rows) < total:
+            kind, pane, data = stlib.read_frame(peer)
+            if kind != stlib.FRAME_HISTORY:
+                continue
+            assert pane == 0
+            sizes.append(len(data))
+            pos = 0
+            while pos < len(data):
+                count, = struct.unpack_from('<i', data, pos)
+                pos += 4
+                if count < 0:
+                    pos += 24   # common TCell followed by one byte per glyph
+                    rows.append(data[pos:pos-count])
+                    pos -= count
+                else:
+                    rows.append(None)
+                    pos += 24 * count
+            assert pos == len(data)
+        check('all streamed rows arrive after ready', len(rows) == total)
+        check('history is bounded and split across frames',
+              len(sizes) > 1 and max(sizes) < 70 * 1024)
+        numbers = [int(x) for x in rows if x and x.isdigit() and int(x) >= 10001]
+        check('compressed rows are newest first without gaps',
+              len(numbers) > 7900 and numbers == list(range(numbers[0], 10000, -1)))
+        return len(grid)
+
+
+legacy_bytes = receive_snapshot(False)
+stream_bytes = receive_snapshot(True)
+check('visible snapshot is independent of historical row count',
+      stream_bytes < 100000 and legacy_bytes > 10 * stream_bytes)
 
 c.send(b'\x11x', 1.0)
 c.wait_exit(timeout=8.0)

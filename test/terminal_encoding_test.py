@@ -156,7 +156,7 @@ def no_utf8_box(data):
 home = stlib.fresh_home('terminal-encoding-shared')
 configure(home)
 utf8 = ProbeClient(home, w=WIDTH, h=HEIGHT, cell_width=1,
-                   inject_typeahead=True)
+                   inject_typeahead=True, env={'SSH_TTY': '/dev/pts/1'})
 legacy = None
 try:
     utf8.drain(2.0)
@@ -166,6 +166,8 @@ try:
           len(utf8.query_offsets) == 3 and
           PROBE_MARKER in utf8.raw()[utf8.query_offsets[1]:
                                     utf8.query_offsets[2]])
+    check('SSH batches the two encoding queries',
+          DSR + b'\x1b[8m' + PROBE_MARKER + b'\x1b[0m' + DSR in utf8.raw())
     check('one-cell client keeps UTF-8 box drawing',
           any(prefix in utf8.post_probe_raw()
               for prefix in UTF8_BOX_PREFIXES))

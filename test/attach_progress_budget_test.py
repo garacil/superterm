@@ -302,7 +302,7 @@ try:
     check('slow-drip exits through total deadline', exact_deadline)
     total_deadline_ok = (
         status is not None and os.WIFEXITED(status) and
-        os.WEXITSTATUS(status) == 0 and 2.20 <= elapsed < 7.0 and
+        os.WEXITSTATUS(status) == 3 and 2.20 <= elapsed < 7.0 and
         drip_server.sent_count >= 4 and max_gap is not None and
         max_gap < 0.80 and progress_span >= 2.20 and exact_deadline)
     check('progress cannot extend total attach deadline', total_deadline_ok)

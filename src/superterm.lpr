@@ -91,6 +91,9 @@ begin
     System.ExitCode := 1;
     Exit;
   end;
+  {$ifdef linux}
+  ResumeServerUpgrade;
+  {$endif}
   {$IFDEF SUPERTERM_TEST_BUILD}
   // A test-only, side-effect-free probe lets Darwin inspect the calling
   // thread's real signal mask; neither sysctl nor libproc publishes it.

@@ -88,11 +88,17 @@ type
     FGrid: TGridArray;
     FAltGrid: TGridArray;   // alt screen buffer
     FUsingAlt: boolean;
-    FPendingWrap: boolean;
+    FPendingWrap, FSaveWrap, FAltSaveWrap: boolean;
+    FInsertMode, FShiftG1: boolean;
+    FGraphics: array[0..1] of boolean;
+    FCharsetTarget: AnsiChar;
+    FLastGlyph: TCharBuf;
+    FLastLen: byte;
     // scrollback
     FSBRing: array of TRow;
     FSBCount: integer;
     FSBHead: integer;
+    FHistoryToken: integer;  // original pane index + 1 until replacement/clear
     FViewTop: integer;         // 0 = live; >0 = lines back
     // parser
     FPState: TParserState;
@@ -145,6 +151,8 @@ type
     FOsc52Queue: TOsc52EventArray;
     function GetMouseTrack: TMouseTrack;
     procedure ClearCell(var C: TCell);
+    procedure EraseCell(var C: TCell; AAttr: word);
+    procedure InsertCells(N: integer);
     procedure ResizeGrid(var AGrid: TGridArray; OldWidth, OldHeight,
       NewWidth, NewHeight: integer);
     procedure CopyGrid(const Source: TGridArray; out Target: TGridArray);
@@ -163,7 +171,6 @@ type
     procedure QueueOsc52(const ASelection, APayload: RawByteString);
     function GetParam(i, def: integer): integer;
     procedure SetCellStr(x, y: integer; const S: RawByteString; AAttr: word);
-    function CellWidth(const S: RawByteString): integer;
     procedure EraseRange(x1, y1, x2, y2: integer; AAttr: word);
     procedure PushScrollRow(const R: TRow);
   public
@@ -202,10 +209,15 @@ type
     // history there, and the scrollbar and the wheel behave accordingly
     property UsingAlt: boolean read FUsingAlt;
     function DisplayRow(y: integer): TRow;
-    procedure SaveToStream(Stream: TStream);
+    procedure SaveToStream(Stream: TStream; HistoryToken: integer = 0);
+    function SnapshotRows: TGridArray;
+    class procedure WriteHistoryRow(Stream: TStream; const Row: TRow); static;
+    function PrependHistory(Stream: TStream): boolean;
+    property HistorySource: integer read FHistoryToken;
     function LoadFromStream(Stream: TStream): boolean;
     // text capture: absolute rows 0..HistoryRows-1 = history (the oldest
     // first) and HistoryRows..HistoryRows+Height-1 = live screen
+    class function CellWidth(const S: RawByteString): integer; static;
     function HistoryRows: integer;
     function AbsRow(AIndex: integer): TRow;
     procedure RenderTextRange(AFrom, ACount: integer; AOut: TStream);
@@ -268,6 +280,7 @@ begin
     MaxScrollBack := 0;
   if MaxScrollBack > MAX_SCREEN_SCROLLBACK then
     MaxScrollBack := MAX_SCREEN_SCROLLBACK;
+  FHistoryToken := 0;
   FSBCount := 0;
   FSBHead := 0;
   FViewTop := 0;
@@ -285,6 +298,27 @@ procedure TScreen.ClearCell(var C: TCell);
 begin
   FillChar(C, SizeOf(C), 0);
   C.Attr := A_FGDEF or A_BGDEF;
+end;
+
+procedure TScreen.EraseCell(var C: TCell; AAttr: word);
+begin
+  ClearCell(C);
+  C.Attr := AAttr;
+  C.FgRGB := AttrFgRGB;
+  C.BgRGB := AttrBgRGB;
+end;
+
+procedure TScreen.InsertCells(N: integer);
+var
+  Remaining, I: integer;
+begin
+  N := Min(N, Width - CursorX);
+  if N <= 0 then Exit;
+  Remaining := Width - CursorX - N;
+  if Remaining > 0 then
+    Move(FGrid[CursorY][CursorX], FGrid[CursorY][CursorX + N],
+      Remaining * SizeOf(TCell));
+  for I := CursorX to CursorX + N - 1 do EraseCell(FGrid[CursorY][I], Attr);
 end;
 
 procedure TScreen.ResizeGrid(var AGrid: TGridArray; OldWidth, OldHeight,
@@ -329,8 +363,7 @@ begin
     Exit;
   for x := 0 to Width - 1 do
   begin
-    ClearCell(FGrid[y][x]);
-    FGrid[y][x].Attr := AAttr;
+    EraseCell(FGrid[y][x], AAttr);
   end;
 end;
 
@@ -389,7 +422,7 @@ begin
     Dec(Lost, Spare);
     // blank rows are not worth keeping: a fresh pane shrunk by the tiler
     // would otherwise start life with "history" and grow a scrollbar for it
-    if Lost > 0 then
+    if (Lost > 0) and not FUsingAlt then
       for y := 0 to Lost - 1 do
         if Length(TrimRow(FGrid[y])) > 0 then
           PushScrollRow(Copy(FGrid[y], 0, OldWidth));
@@ -509,7 +542,7 @@ end;
 
 procedure SaveScreenGrid(Stream: TStream; const G: TGridArray);
 var
-  Y, X, N: Longint;
+  Y, N: Longint;
 begin
   N := Length(G);
   Stream.WriteBuffer(N, SizeOf(N));
@@ -517,14 +550,13 @@ begin
   begin
     N := Length(G[Y]);
     Stream.WriteBuffer(N, SizeOf(N));
-    for X := 0 to N - 1 do
-      Stream.WriteBuffer(G[Y][X], SizeOf(TCell));
+    if N > 0 then Stream.WriteBuffer(G[Y][0], N * SizeOf(TCell));
   end;
 end;
 
 function LoadScreenGrid(Stream: TStream; out G: TGridArray): boolean;
 var
-  Y, X, Rows, Cols: Longint;
+  Y, Rows, Cols: Longint;
 begin
   Result := False;
   G := nil;
@@ -540,8 +572,7 @@ begin
     if (Cols < 0) or (Cols > MAX_SCREEN_COLS) then
       Exit;
     SetLength(G[Y], Cols);
-    for X := 0 to Cols - 1 do
-      Stream.ReadBuffer(G[Y][X], SizeOf(TCell));
+    if Cols > 0 then Stream.ReadBuffer(G[Y][0], Cols * SizeOf(TCell));
   end;
   Result := True;
 end;
@@ -581,7 +612,7 @@ begin
     Exit;
   LastNonBlank := -1;
   for x := 0 to High(R) do
-    if (not R[x].Cont) and (R[x].Len > 0) and
+    if (not R[x].Cont) and ((R[x].Attr and A_CONCEAL) = 0) and (R[x].Len > 0) and
        ((R[x].Len <> 1) or (R[x].Txt[0] <> ' ')) then
       LastNonBlank := x;
   S := '';
@@ -589,7 +620,7 @@ begin
   begin
     if R[x].Cont then
       continue;
-    if R[x].Len = 0 then
+    if (R[x].Len = 0) or ((R[x].Attr and A_CONCEAL) <> 0) then
       S := S + ' '
     else
       for i := 0 to R[x].Len - 1 do
@@ -651,9 +682,10 @@ begin
     if C1 <= C2 then
       for X := C1 to C2 do
       begin
-        if (X >= Length(R)) or (R[X].Len = 0) then
+        if (X < Length(R)) and R[X].Cont then Continue;
+        if (X >= Length(R)) or (R[X].Len = 0) or ((R[X].Attr and A_CONCEAL) <> 0) then
           Line := Line + ' '
-        else if not R[X].Cont then
+        else
           for I := 0 to R[X].Len - 1 do
             Line := Line + R[X].Txt[I];
       end;
@@ -778,7 +810,8 @@ begin
   Rows := Min(Height, Length(FGrid));
   // nothing may wrap or scroll while the rows are laid down
   Pen := #27'[0m';
-  Put(#27'[?7l' + Pen);
+  // The host may still be in the previous pane's insert or graphics mode.
+  Put(#15#27'(B'#27')B'#27'[4l'#27'[?7l' + Pen);
   for y := 0 to Rows - 1 do
   begin
     R := FGrid[y];
@@ -826,6 +859,10 @@ begin
   else
     Put(#27'[' + IntToStr(CursorY + 1) + ';' + IntToStr(CursorX + 1) + 'H');
   Put(Rendition(Attr, AttrFgRGB, AttrBgRGB));
+  if FGraphics[0] then Put(#27'(0');
+  if FGraphics[1] then Put(#27')0');
+  if FShiftG1 then Put(#14);
+  if FInsertMode then Put(#27'[4h');
   if CursorVisible then
     Put(#27'[?25h')
   else
@@ -894,9 +931,91 @@ begin
   FPState := psGround;
 end;
 
-procedure TScreen.SaveToStream(Stream: TStream);
+// PushScrollRow replaces entire rows. A shallow snapshot therefore pins
+// immutable rows while the PTY keeps appending, wrapping and even closing.
+function TScreen.SnapshotRows: TGridArray;
 var
-  I, Slot, X, N: Longint;
+  I: integer;
+begin
+  Result := nil;
+  SetLength(Result, FSBCount);
+  for I := 0 to FSBCount - 1 do Result[I] := AbsRow(I);
+end;
+
+// A negative length marks a uniform single-byte row. Other rows, including
+// wide glyphs and mixed colours, use the original lossless cell format.
+class procedure TScreen.WriteHistoryRow(Stream: TStream; const Row: TRow);
+var
+  N, X: Longint;
+  Bytes: array[0..MAX_SCREEN_COLS-1] of AnsiChar;
+begin
+  N := Length(Row);
+  if (N > 1) and (N <= MAX_SCREEN_COLS) then
+  begin
+    X := 0;
+    while (X < N) and (Row[X].Len = 1) and not Row[X].Cont and
+      (Row[X].Attr = Row[0].Attr) and (Row[X].FgRGB = Row[0].FgRGB) and
+      (Row[X].BgRGB = Row[0].BgRGB) do
+    begin
+      Bytes[X] := Row[X].Txt[0];
+      Inc(X);
+    end;
+    if X = N then
+    begin
+      N := -N;
+      Stream.WriteBuffer(N, SizeOf(N));
+      Stream.WriteBuffer(Row[0], SizeOf(TCell));
+      Stream.WriteBuffer(Bytes[0], X);
+      Exit;
+    end;
+  end;
+  Stream.WriteBuffer(N, SizeOf(N));
+  if N > 0 then Stream.WriteBuffer(Row[0], N * SizeOf(TCell));
+end;
+
+// Frames arrive newest first. Prepend to the current ring, never overwrite
+// output received after READY. A clear cancels the history token altogether.
+function TScreen.PrependHistory(Stream: TStream): boolean;
+var
+  N, Slot, X: Longint;
+  Bytes: array[0..MAX_SCREEN_COLS-1] of AnsiChar;
+  Row: TRow;
+begin
+  Result := False;
+  N := 0;
+  try
+    while (Stream.Position < Stream.Size) and (FSBCount < MaxScrollBack) do
+    begin
+      Stream.ReadBuffer(N, SizeOf(N));
+      if (N < -MAX_SCREEN_COLS) or (N > MAX_SCREEN_COLS) then Exit;
+      Row := nil;
+      SetLength(Row, Abs(N));
+      if N < 0 then
+      begin
+        Stream.ReadBuffer(Row[0], SizeOf(TCell));
+        if (Row[0].Len <> 1) or Row[0].Cont then Exit;
+        Bytes[0] := #0;
+        Stream.ReadBuffer(Bytes[0], -N);
+        for X := 0 to -N - 1 do
+        begin
+          Row[X] := Row[0];
+          Row[X].Txt[0] := Bytes[X];
+        end;
+      end
+      else if N > 0 then Stream.ReadBuffer(Row[0], N * SizeOf(TCell));
+      Slot := (FSBHead - FSBCount - 1 + MaxScrollBack) mod MaxScrollBack;
+      FSBRing[Slot] := Row;
+      Inc(FSBCount);
+    end;
+    Result := True;
+  except
+    on EReadError do Exit;
+  end;
+end;
+
+procedure TScreen.SaveToStream(Stream: TStream; HistoryToken: integer);
+var
+  I, Slot, N: Longint;
   B: byte;
 begin
   Stream.WriteBuffer(Width, SizeOf(Width));
@@ -927,19 +1046,16 @@ begin
   SaveScreenGrid(Stream, FGrid);
   SaveScreenGrid(Stream, FAltGrid);
 
-  N := FSBCount;
+  if HistoryToken = 0 then N := FSBCount else N := 0;
   Stream.WriteBuffer(N, SizeOf(N));
   Stream.WriteBuffer(FViewTop, SizeOf(FViewTop));
-  if (MaxScrollBack > 0) and (FSBCount > 0) then
+  if (MaxScrollBack > 0) and (N > 0) then
     for I := 0 to FSBCount - 1 do
     begin
       Slot := (FSBHead - FSBCount + I + MaxScrollBack) mod MaxScrollBack;
       N := Length(FSBRing[Slot]);
       Stream.WriteBuffer(N, SizeOf(N));
-      if N > 0 then
-        for X := 0 to N - 1 do
-          Stream.WriteBuffer(FSBRing[(FSBHead - FSBCount + I + MaxScrollBack) mod MaxScrollBack][X],
-            SizeOf(TCell));
+      if N > 0 then Stream.WriteBuffer(FSBRing[Slot][0], N * SizeOf(TCell));
     end;
   // tolerant tail: keyboard modes. An old reader stops after the ring and
   // never sees this; a new reader checks there is something left to read.
@@ -950,13 +1066,36 @@ begin
   N := N or (Longint(FMouseBits and $F) shl 4) or (Longint(Ord(FMouseProto)) shl 8);
   N := N or (Longint(FModifyOtherKeys and 3) shl 12);
   Stream.WriteBuffer(N, SizeOf(N));
+  // Optional v16 extension. Old viewers stop at the keyboard mode word.
+  Stream.WriteBuffer(HistoryToken, SizeOf(HistoryToken));
+  Stream.WriteBuffer(AttrFgRGB, SizeOf(AttrFgRGB));
+  Stream.WriteBuffer(AttrBgRGB, SizeOf(AttrBgRGB));
+  Stream.WriteBuffer(FSaveAttr, SizeOf(FSaveAttr));
+  Stream.WriteBuffer(FSaveFgRGB, SizeOf(FSaveFgRGB));
+  Stream.WriteBuffer(FSaveBgRGB, SizeOf(FSaveBgRGB));
+  Stream.WriteBuffer(FAltSaveX, SizeOf(FAltSaveX));
+  Stream.WriteBuffer(FAltSaveY, SizeOf(FAltSaveY));
+  Stream.WriteBuffer(FAltSaveAttr, SizeOf(FAltSaveAttr));
+  Stream.WriteBuffer(FAltSaveFgRGB, SizeOf(FAltSaveFgRGB));
+  Stream.WriteBuffer(FAltSaveBgRGB, SizeOf(FAltSaveBgRGB));
+  Stream.WriteBuffer(FPColon, SizeOf(FPColon));
+  Stream.WriteBuffer(FPrivOther, SizeOf(FPrivOther));
+  Stream.WriteBuffer(FPrivIntro, SizeOf(FPrivIntro));
+  Stream.WriteBuffer(FOscOverflow, SizeOf(FOscOverflow));
+  Stream.WriteBuffer(FSaveWrap, SizeOf(FSaveWrap));
+  Stream.WriteBuffer(FAltSaveWrap, SizeOf(FAltSaveWrap));
+  Stream.WriteBuffer(FInsertMode, SizeOf(FInsertMode));
+  Stream.WriteBuffer(FShiftG1, SizeOf(FShiftG1));
+  Stream.WriteBuffer(FGraphics, SizeOf(FGraphics));
+  Stream.WriteBuffer(FCharsetTarget, SizeOf(FCharsetTarget));
+  Stream.WriteBuffer(FLastGlyph, SizeOf(FLastGlyph));
+  Stream.WriteBuffer(FLastLen, SizeOf(FLastLen));
 end;
 
 function TScreen.LoadFromStream(Stream: TStream): boolean;
 var
-  I, X, N, Cols, MaxSB, StateValue: Longint;
+  I, N, Cols, MaxSB, StateValue: Longint;
   B: byte;
-  Row: TRow;
 begin
   Result := False;
   B := Default(byte);
@@ -964,7 +1103,7 @@ begin
   Cols := Default(Longint);
   MaxSB := Default(Longint);
   StateValue := Default(Longint);
-  Row := Default(TRow);
+  FHistoryToken := 0;
   try
     Stream.ReadBuffer(Width, SizeOf(Width));
     Stream.ReadBuffer(Height, SizeOf(Height));
@@ -1033,10 +1172,8 @@ begin
       Stream.ReadBuffer(Cols, SizeOf(Cols));
       if (Cols < 0) or (Cols > MAX_SCREEN_COLS) then
         Exit;
-      SetLength(Row, Cols);
-      for X := 0 to Cols - 1 do
-        Stream.ReadBuffer(Row[X], SizeOf(TCell));
-      FSBRing[I] := Row;
+      SetLength(FSBRing[I], Cols);
+      if Cols > 0 then Stream.ReadBuffer(FSBRing[I][0], Cols * SizeOf(TCell));
     end;
     if MaxScrollBack > 0 then
       FSBHead := FSBCount mod MaxScrollBack;
@@ -1060,13 +1197,40 @@ begin
       if ((Cols shr 12) and 3) <= 2 then
         FModifyOtherKeys := (Cols shr 12) and 3;
     end;
+    if Stream.Position < Stream.Size then
+    begin
+      Stream.ReadBuffer(FHistoryToken, SizeOf(FHistoryToken));
+      Stream.ReadBuffer(AttrFgRGB, SizeOf(AttrFgRGB));
+      Stream.ReadBuffer(AttrBgRGB, SizeOf(AttrBgRGB));
+      Stream.ReadBuffer(FSaveAttr, SizeOf(FSaveAttr));
+      Stream.ReadBuffer(FSaveFgRGB, SizeOf(FSaveFgRGB));
+      Stream.ReadBuffer(FSaveBgRGB, SizeOf(FSaveBgRGB));
+      Stream.ReadBuffer(FAltSaveX, SizeOf(FAltSaveX));
+      Stream.ReadBuffer(FAltSaveY, SizeOf(FAltSaveY));
+      Stream.ReadBuffer(FAltSaveAttr, SizeOf(FAltSaveAttr));
+      Stream.ReadBuffer(FAltSaveFgRGB, SizeOf(FAltSaveFgRGB));
+      Stream.ReadBuffer(FAltSaveBgRGB, SizeOf(FAltSaveBgRGB));
+      Stream.ReadBuffer(FPColon, SizeOf(FPColon));
+      Stream.ReadBuffer(FPrivOther, SizeOf(FPrivOther));
+      Stream.ReadBuffer(FPrivIntro, SizeOf(FPrivIntro));
+      Stream.ReadBuffer(FOscOverflow, SizeOf(FOscOverflow));
+      Stream.ReadBuffer(FSaveWrap, SizeOf(FSaveWrap));
+      Stream.ReadBuffer(FAltSaveWrap, SizeOf(FAltSaveWrap));
+      Stream.ReadBuffer(FInsertMode, SizeOf(FInsertMode));
+      Stream.ReadBuffer(FShiftG1, SizeOf(FShiftG1));
+      Stream.ReadBuffer(FGraphics, SizeOf(FGraphics));
+      Stream.ReadBuffer(FCharsetTarget, SizeOf(FCharsetTarget));
+      Stream.ReadBuffer(FLastGlyph, SizeOf(FLastGlyph));
+      Stream.ReadBuffer(FLastLen, SizeOf(FLastLen));
+      if FLastLen > SizeOf(FLastGlyph) then Exit;
+    end;
     Result := True;
   except
     Result := False;
   end;
 end;
 
-function TScreen.CellWidth(const S: RawByteString): integer;
+class function TScreen.CellWidth(const S: RawByteString): integer;
 var
   b: byte;
   cp: cardinal;
@@ -1265,7 +1429,7 @@ var
   px, i, room: integer;
   IsVS16: boolean;
 begin
-  px := CursorX - 1;
+  if FPendingWrap then px := CursorX else px := CursorX - 1;
   while (px >= 0) and (px < Width) and FGrid[CursorY][px].Cont do
     Dec(px);
   if (px < 0) or (px >= Width) then
@@ -1308,11 +1472,6 @@ var
   i: integer;
   w: integer;
 begin
-  if FPendingWrap then
-  begin
-    CursorX := 0;
-    LineFeed;
-  end;
   S := Default(RawByteString);
   SetLength(S, alen);
   for i := 0 to alen - 1 do
@@ -1325,6 +1484,11 @@ begin
     // additionally promotes its base to emoji presentation, i.e. two columns.
     AppendZeroWidth(S);
     Exit;
+  end;
+  if FPendingWrap then
+  begin
+    CursorX := 0;
+    LineFeed;
   end;
   if CursorX + w > Width then
   begin
@@ -1339,7 +1503,10 @@ begin
       LineFeed;
     end;
   end;
+  if FInsertMode then InsertCells(w);
   SetCellStr(CursorX, CursorY, S, AAttr);
+  FLastGlyph := b;
+  FLastLen := alen;
   Inc(CursorX, w);
   if CursorX >= Width then
   begin
@@ -1380,6 +1547,9 @@ begin
       LineFeed;
     end;
   end;
+  if FInsertMode then InsertCells(1);
+  FLastGlyph[0] := AnsiChar(b);
+  FLastLen := 1;
   ClearCell(FGrid[CursorY][CursorX]);
   FGrid[CursorY][CursorX].Txt[0] := AnsiChar(b);
   FGrid[CursorY][CursorX].Len := 1;
@@ -1401,13 +1571,26 @@ begin
 end;
 
 procedure TScreen.PutCharByte(b: byte);
+const
+  // DEC Special Graphics, positions 5F..7E in the designated G0 or G1 set.
+  Graphics: array[$5F..$7E] of string[3] = (
+    #$C2#$A0, #$E2#$97#$86, #$E2#$96#$92, #$E2#$90#$89, #$E2#$90#$8C, #$E2#$90#$8D, #$E2#$90#$8A, #$C2#$B0,
+    #$C2#$B1, #$E2#$90#$A4, #$E2#$90#$8B, #$E2#$94#$98, #$E2#$94#$90, #$E2#$94#$8C, #$E2#$94#$94, #$E2#$94#$BC,
+    #$E2#$8E#$BA, #$E2#$8E#$BB, #$E2#$94#$80, #$E2#$8E#$BC, #$E2#$8E#$BD, #$E2#$94#$9C, #$E2#$94#$A4, #$E2#$94#$B4,
+    #$E2#$94#$AC, #$E2#$94#$82, #$E2#$89#$A4, #$E2#$89#$A5, #$CF#$80, #$E2#$89#$A0, #$C2#$A3, #$C2#$B7);
 var
   arr: TCharBuf;
   i: integer;
 begin
   if (FUtfLen = 0) and (b < $80) then
   begin
-    PutAsciiChar(b, Attr);
+    if FGraphics[Ord(FShiftG1)] and (b in [$5F..$7E]) then
+    begin
+      arr := Default(TCharBuf);
+      Move(Graphics[b][1], arr[0], Length(Graphics[b]));
+      PutRawChar(arr, Length(Graphics[b]), Attr);
+    end
+    else PutAsciiChar(b, Attr);
     Exit;
   end;
   arr := Default(TCharBuf);
@@ -1462,8 +1645,7 @@ begin
     begin
       if (x < 0) or (x >= Width) then
         continue;
-      ClearCell(FGrid[y][x]);
-      FGrid[y][x].Attr := AAttr;
+      EraseCell(FGrid[y][x], AAttr);
     end;
   end;
   Dirty := True;
@@ -1645,16 +1827,22 @@ begin
       begin
         n := GetParam(0, 0);
         case n of
-          0: EraseRange(CursorX, CursorY, Width - 1, Height - 1, Attr);
-          1: EraseRange(0, 0, CursorX, CursorY, Attr);
+          0: begin
+               EraseRange(CursorX, CursorY, Width - 1, CursorY, Attr);
+               for i := CursorY + 1 to Height - 1 do BlankRow(i, Attr);
+             end;
+          1: begin
+               for i := 0 to CursorY - 1 do BlankRow(i, Attr);
+               EraseRange(0, CursorY, CursorX, CursorY, Attr);
+             end;
           2:
             for i := 0 to Height - 1 do
               BlankRow(i, Attr);
           3:
             begin
-              // xterm/tmux: 3J = clear screen + history
-              for i := 0 to Height - 1 do
-                BlankRow(i, Attr);
+              // ED3 erases saved lines only. ED2 clears the visible grid.
+              for i := 0 to High(FSBRing) do FSBRing[i] := nil;
+              FHistoryToken := 0;
               FSBCount := 0;
               FSBHead := 0;
               FViewTop := 0;
@@ -1699,19 +1887,12 @@ begin
           Dirty := True;
         end;
       end;
-    '@':
+    '@': InsertCells(Max(1, GetParam(0, 1)));
+    'b':
+      if FLastLen > 0 then
       begin
-        n := GetParam(0, 1);
-        if n < 1 then n := 1;
-        if n > Width then n := Width;
-        for i := Width - 1 downto CursorX + n do
-          FGrid[CursorY][i] := FGrid[CursorY][i - n];
-        for i := CursorX to Min(CursorX + n - 1, Width - 1) do
-        begin
-          ClearCell(FGrid[CursorY][i]);
-          FGrid[CursorY][i].Attr := Attr;
-        end;
-        Dirty := True;
+        n := Min(65535, Max(1, GetParam(0, 1)));
+        for i := 1 to n do PutRawChar(FLastGlyph, FLastLen, Attr);
       end;
     'P':
       begin
@@ -1720,11 +1901,8 @@ begin
         if n > Width then n := Width;
         for i := CursorX to Width - 1 - n do
           FGrid[CursorY][i] := FGrid[CursorY][i + n];
-        for i := Max(Width - n, 0) to Width - 1 do
-        begin
-          ClearCell(FGrid[CursorY][i]);
-          FGrid[CursorY][i].Attr := Attr;
-        end;
+        for i := Max(Width - n, CursorX) to Width - 1 do
+          EraseCell(FGrid[CursorY][i], Attr);
         Dirty := True;
       end;
     'X':
@@ -1862,6 +2040,7 @@ begin
         // DECSC, so it carries the graphic rendition too. Saving only the
         // position let a prompt or TUI that brackets its colouring with
         // CSI s ... CSI u leak its last attribute into the stream.
+        FSaveWrap := FPendingWrap;
         FSaveX := CursorX;
         FSaveY := CursorY;
         FSaveAttr := Attr;
@@ -1873,6 +2052,7 @@ begin
         CursorX := FSaveX;
         CursorY := FSaveY;
         ClampCursor;
+        FPendingWrap := FSaveWrap and (CursorX = Width - 1);
         Attr := FSaveAttr;
         AttrFgRGB := FSaveFgRGB;
         AttrBgRGB := FSaveBgRGB;
@@ -1887,6 +2067,9 @@ begin
     'T': ScrollDown(GetParam(0, 1));
     'h', 'l':
       begin
+        if not FPPriv then
+          for i := 0 to FPCount do
+            if GetParam(i, 0) = 4 then FInsertMode := final = 'h';
         if FPPriv then
         begin
             for i := 0 to FPCount do
@@ -1926,6 +2109,7 @@ begin
                       begin
                         // xterm: ?1049h saves the cursor AND the graphic
                         // rendition into its own slot (independent of DECSC)
+                        FAltSaveWrap := FPendingWrap;
                         FAltSaveX := CursorX;
                         FAltSaveY := CursorY;
                         FAltSaveAttr := Attr;
@@ -1933,6 +2117,7 @@ begin
                         FAltSaveBgRGB := AttrBgRGB;
                         EraseRange(0, 0, Width - 1, Height - 1, Attr);
                       end;
+                      FPendingWrap := False;
                       CursorX := 0;
                       CursorY := 0;
                     end;
@@ -1956,6 +2141,7 @@ begin
                         CursorX := FAltSaveX;
                         CursorY := FAltSaveY;
                         ClampCursor;
+                        FPendingWrap := FAltSaveWrap and (CursorX = Width - 1);
                         Attr := FAltSaveAttr;
                         AttrFgRGB := FAltSaveFgRGB;
                         AttrBgRGB := FAltSaveBgRGB;
@@ -2002,6 +2188,7 @@ begin
       end;
     '(', ')', '*', '+':
       begin
+        FCharsetTarget := c;
         FPState := psCharset;
         Exit;
       end;
@@ -2014,6 +2201,7 @@ begin
     '7':
       begin
         // DECSC saves cursor position AND graphic rendition (SGR)
+        FSaveWrap := FPendingWrap;
         FSaveX := CursorX;
         FSaveY := CursorY;
         FSaveAttr := Attr;
@@ -2027,6 +2215,7 @@ begin
         CursorX := FSaveX;
         CursorY := FSaveY;
         ClampCursor;
+        FPendingWrap := FSaveWrap and (CursorX = Width - 1);
         Attr := FSaveAttr;
         AttrFgRGB := FSaveFgRGB;
         AttrBgRGB := FSaveBgRGB;
@@ -2069,6 +2258,13 @@ end;
 
 procedure TScreen.ResetSoft;
 begin
+  FLastLen := 0;
+  FGraphics[0] := False;
+  FGraphics[1] := False;
+  FShiftG1 := False;
+  FInsertMode := False;
+  FSaveWrap := False;
+  FAltSaveWrap := False;
   Attr := A_FGDEF or A_BGDEF;
   AttrFgRGB := 0;
   AttrBgRGB := 0;
@@ -2103,6 +2299,7 @@ begin
   for y := 0 to Height - 1 do
     BlankRow(y, Attr);
   // ...and drops the scrollback
+  FHistoryToken := 0;
   FSBCount := 0;
   FSBHead := 0;
   FViewTop := 0;
@@ -2167,7 +2364,7 @@ begin
                 FPendingWrap := False;
               end;
             7: ; // bell
-            14, 15: ; // charset shift
+            14, 15: FShiftG1 := b = 14;
           else
             if b >= 32 then
               PutCharByte(b);
@@ -2270,7 +2467,11 @@ begin
           end;
         end;
       psCharset:
-        FPState := psGround;
+        begin
+          if FCharsetTarget in ['(', ')'] then
+            FGraphics[Ord(FCharsetTarget = ')')] := b = Ord('0');
+          FPState := psGround;
+        end;
       psDcs:
         begin
           if b = 7 then

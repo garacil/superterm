@@ -56,7 +56,9 @@ last in the row. At least one tab remains. Closing its final window with
 | --- | --- | --- |
 | Work on another tab | Click its label | Hidden terminals keep their processes, screen contents and scrollback. |
 | Leave and return later | `Ctrl-Q d`, then `superterm --attach NAME` | The running server keeps every tab alive, including when no viewer is attached. |
+| Update a compatible server on GNU/Linux | [`superterm upgrade NAME`](CLI.md#upgrade-a-running-server-on-gnulinux) | Install the new executable first. All tabs keep their live processes. |
 | Recreate a layout after shutdown | `Ctrl-Q l`, then choose the profile in **Sessions → New session** | A new server launches the programs and restores the saved arrangement. |
+| Launch an independent copy | `superterm --profile daily --session review` | Starts a new server and reconnects each SSH window, including windows on hidden tabs. |
 | End a session | `Ctrl-Q x` in the last viewer, or `superterm kill NAME` | All tabs in that session close. The CLI command also closes a session with attached viewers. |
 
 A profile captures the tab names, order and selection, each desktop's
@@ -66,6 +68,14 @@ capacity, working directories and window class references or observed
 commands. A plain interactive shell starts as a new shell. Screen contents,
 scrollback text, shell variables and process memory live only in the
 running server.
+
+When several windows share an SSH class, each can have its own
+`postconnect` or `cmd`. Saving the profile keeps those overrides and
+free-form `connect` commands with their windows. The class supplies the
+login settings when the profile is reopened. A plain `ssh host` opens a
+fresh login. Commands typed later inside that login are invisible to the
+local launcher. For a specific remote session, use a command such as
+`ssh -t host superterm attach logs` from the start.
 
 **Review commands before sharing or relaunching a profile.** A foreground
 command may include private arguments or repeat an action when it starts.

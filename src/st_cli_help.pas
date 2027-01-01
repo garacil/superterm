@@ -124,8 +124,8 @@ begin
     '  list, attach, kill; send, capture; new, close, focus, rename, resize,',
     '  listar, conectar, matar; enviar, capturar; nueva, cerrar, foco, renombrar, tamano');
   H(ALanguage,
-    '  rename-session, minimize, restore, zoom, organize',
-    '  renombrar-sesion, minimizar, restaurar, ampliar, organizar');
+    '  rename-session, minimize, restore, zoom, organize, upgrade',
+    '  renombrar-sesion, minimizar, restaurar, ampliar, organizar, actualizar');
   Blank;
   H(ALanguage, 'QUICK EXAMPLES', 'EJEMPLOS RAPIDOS');
   H(ALanguage, '  superterm --help sessions',
@@ -145,6 +145,8 @@ begin
   H(ALanguage, '  superterm', '  superterm');
   H(ALanguage, '  superterm --session NAME',
     '  superterm --sesion NOMBRE');
+  H(ALanguage, '  superterm --profile PROFILE [--session NAME]',
+    '  superterm --perfil PERFIL [--sesion NOMBRE]');
   H(ALanguage, '  superterm attach [SESSION]',
     '  superterm conectar [SESION]');
   H(ALanguage, '  superterm --attach [SESSION]',
@@ -162,6 +164,9 @@ begin
   H(ALanguage,
     '  --session NAME, --sesion NOMBRE  name the session created at launch',
     '  --session NAME, --sesion NOMBRE  nombra la sesion creada al arrancar');
+  H(ALanguage,
+    '  --profile PROFILE, --perfil PERFIL  open a new session from a profile',
+    '  --profile PROFILE, --perfil PERFIL  nueva sesion desde un perfil');
   H(ALanguage,
     '  --attach [SESSION]                legacy spelling of attach',
     '  --attach [SESION]                 forma historica de conectar');
@@ -200,6 +205,9 @@ begin
   H(ALanguage,
     '  Attach never reshapes the desktop; Detach leaves panes/processes live.',
     '  Conectar no remodela el escritorio; Detach conserva paneles/procesos.');
+  H(ALanguage,
+    '  --profile skips the picker. An explicit session name must be free.',
+    '  --perfil omite el selector. El nombre de sesion debe estar libre.');
   Blank;
   H(ALanguage, 'EXAMPLES', 'EJEMPLOS');
   H(ALanguage, '  superterm --session incident-42',
@@ -383,6 +391,8 @@ begin
     'superterm --ayuda sesiones; superterm --ayuda listar');
 end;
 
+procedure HelpUpgrade(ALanguage: TUiLanguage); forward;
+
 procedure HelpSessions(ALanguage: TUiLanguage);
 begin
   Page(ALanguage, 'SESSIONS', 'SESIONES');
@@ -408,6 +418,7 @@ begin
   HelpList(ALanguage);
   HelpAttach(ALanguage);
   HelpKill(ALanguage);
+  HelpUpgrade(ALanguage);
 end;
 
 procedure HelpSend(ALanguage: TUiLanguage);
@@ -693,6 +704,28 @@ begin
   Blank;
   SeeAlso(ALanguage, 'superterm --help targets; superterm --help windows',
     'superterm --ayuda destinos; superterm --ayuda ventanas');
+end;
+
+procedure HelpUpgrade(ALanguage: TUiLanguage);
+begin
+  Page(ALanguage, 'COMMAND: upgrade', 'ORDEN: actualizar');
+  H(ALanguage, 'USAGE', 'USO');
+  H(ALanguage, '  superterm upgrade SESSION', '  superterm actualizar SESION');
+  H(ALanguage, 'ALIASES', 'ALIAS');
+  H(ALanguage, '  upgrade, actualizar', '  actualizar, upgrade');
+  Blank;
+  H(ALanguage, '  On GNU/Linux, install the new binary at the original path.',
+    '  En GNU/Linux, instala el nuevo binario en la ruta original.');
+  H(ALanguage, '  Use the exact name. The running server must support upgrade.',
+    '  Usa el nombre exacto. El servidor debe admitir esta actualizacion.');
+  H(ALanguage, '  Tabs, live terminals and connected viewers stay in place.',
+    '  Se conservan las pestanas, los terminales y los clientes conectados.');
+  H(ALanguage, '  If busy, finish pending operations and try again.',
+    '  Si esta ocupado, acaba las operaciones pendientes y vuelve a intentarlo.');
+  Blank;
+  H(ALanguage, 'EXAMPLES', 'EJEMPLOS');
+  H(ALanguage, '  superterm upgrade work', '  superterm actualizar trabajo');
+  SeeAlso(ALanguage, 'superterm --help sessions', 'superterm --ayuda sesiones');
 end;
 
 procedure HelpRenameSession(ALanguage: TUiLanguage);
@@ -1626,7 +1659,7 @@ begin
   case ANormalizedTopic of
     '', 'help', 'ayuda', 'index', 'indice', 'topics', 'temas':
       PrintCliHelpIndex(ALanguage);
-    'startup', 'start', 'run', 'inicio', 'arranque':
+    'startup', 'start', 'run', 'inicio', 'arranque', 'profile', 'perfil':
       HelpStartup(ALanguage);
     'targets', 'target', 'destinos', 'destino':
       HelpTargets(ALanguage);
@@ -1644,6 +1677,7 @@ begin
     'focus', 'select', 'foco', 'seleccionar': HelpFocus(ALanguage);
     'rename', 'renombrar': HelpRename(ALanguage);
     'rename-session', 'renombrar-sesion': HelpRenameSession(ALanguage);
+    'upgrade', 'actualizar': HelpUpgrade(ALanguage);
     'resize', 'tamano', 'redimensionar': HelpResize(ALanguage);
     'minimize', 'minimizar': HelpMinimize(ALanguage);
     'restore', 'restaurar': HelpRestore(ALanguage);

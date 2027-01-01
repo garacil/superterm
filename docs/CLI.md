@@ -91,11 +91,48 @@ entire session.
 ```
 superterm list [SESSION]         sessions table, or pane details of one
 superterm attach [SESSION]       attach the interactive terminal
+superterm upgrade SESSION        replace a running GNU/Linux server in place
 superterm kill SESSION           terminate a session and its programs
 superterm rename-session SESSION NEW_NAME
                                  rename a live session
 superterm --session NAME         name the session created at launch
+superterm --profile PROFILE [--session NAME]
+                                 create a separate session from a profile
 ```
+
+For example, `superterm --profile fleet --session review` opens a new
+workspace without the startup picker. It leaves existing sessions and the
+default profile alone. An explicit session name must be free. Omit it for an
+automatically chosen name. Missing or disabled profiles fail before launch.
+Each saved SSH window starts its own connection and uses its own command.
+To rejoin an existing remote SuperTerm workspace, save the full command,
+for example `ssh -t host superterm attach build`, or specify
+`postconnect=superterm attach build` on a pane of an SSH class.
+
+### Upgrade a running server on GNU/Linux
+
+Install the new executable by atomic replacement at the original path.
+Then run `superterm upgrade work` for the exact session named `work`.
+You may run it in one of its panes. The server keeps its PID, all tabs,
+terminal devices, SSH connections, scrollback and attached clients. Existing
+viewers keep their original code until they detach and reattach. Repeating
+the command with the same executable does nothing.
+
+Both server builds must support the same upgrade format. Published releases
+through 5.2.17 lack this feature. Leave those sessions running. There is no
+automatic restart or forced migration. The daemon checks the new executable
+against the invoking binary, rehearses the restore in a child, then replaces
+its own image. It retains the old executable for recovery if loading fails.
+The checkpoint uses a sealed anonymous memory file, limited to 512 MiB.
+The server pauses I/O during the transfer. Finish any drag, pending login,
+tab switch or history transfer and retry if busy. A missing confirmation
+means the outcome is unknown. Check the session before retrying.
+
+Use the installed executable when issuing the request: a separate build-tree
+copy can be refused even if its bytes are identical. An administrator may
+install the file; the session's account issues `upgrade`, without `sudo`.
+See [the full live-upgrade guide](LIVE_UPGRADE.md) for return codes, SSH
+continuity, compatibility and the validation record.
 
 `list` prints NAME, PROFILE, PANES, CLIENTS and CREATED. PANES counts
 windows on the selected tab. With a session argument it lists that tab's
@@ -326,11 +363,42 @@ estable, usa una sesión independiente. Las órdenes `conectar`,
 ```
 superterm listar [SESION]        tabla de sesiones, o detalle de una
 superterm conectar [SESION]      conecta el terminal interactivo
+superterm actualizar SESION      actualiza el servidor en vivo en GNU/Linux
 superterm matar SESION           termina una sesión y sus programas
 superterm renombrar-sesion SESION NOMBRE
                                  renombra una sesión viva
 superterm --sesion NOMBRE        nombra la sesión creada al arrancar
+superterm --perfil PERFIL [--sesion NOMBRE]
+                                 crea otra sesión desde un perfil
 ```
+
+Por ejemplo, `superterm --perfil flota --sesion revision` abre otra sesión
+sin pasar por el selector ni cambiar el perfil predeterminado. Si omites el
+nombre, el programa elige uno libre. Rechaza los nombres ocupados y los
+perfiles inexistentes o desactivados. Cada ventana SSH inicia una conexión.
+Para volver a un SuperTerm remoto concreto, guarda la orden completa, por
+ejemplo `ssh -t equipo superterm attach trabajo`, o usa
+`postconnect=superterm attach trabajo` en la ventana de una clase SSH.
+
+Instala el ejecutable nuevo mediante sustitución atómica en la misma ruta.
+Ejecuta `superterm actualizar trabajo` con el nombre exacto de la sesión.
+Puedes hacerlo desde una de sus ventanas. Se conservan el PID del servidor,
+las pestañas, las conexiones SSH, el historial y los clientes conectados.
+Los clientes cambian de versión al separarlos y volverlos a conectar.
+
+Ambos servidores deben admitir el mismo formato de actualización. Las
+versiones publicadas hasta la 5.2.17 carecen de esta función. Mantén abiertas
+esas sesiones. El servidor ensaya la restauración en un proceso aparte y
+conserva el ejecutable anterior para recuperarse si falla la carga. La copia
+temporal en memoria admite hasta 512 MiB. La entrada y la salida se pausan
+durante el cambio. Si la sesión está ocupada, termina la operación en curso y
+reintenta. Si falta la confirmación, comprueba el estado de la sesión.
+
+Emite la orden con el ejecutable instalado: una copia distinta del árbol de
+compilación puede ser rechazada aunque contenga los mismos bytes. Un
+administrador puede instalarlo; la cuenta de la sesión ejecuta `actualizar`,
+sin `sudo`. La [guía de actualización en caliente](LIVE_UPGRADE.md) detalla
+los códigos de salida, la continuidad SSH y las pruebas realizadas.
 
 `listar` imprime NOMBRE, PERFIL, PANELES, CLIENTES y CREADA. PANELES
 cuenta las ventanas de la pestaña seleccionada. Al indicar una sesión,

@@ -293,7 +293,6 @@ type
     Scr: array[0..MAX_PANES - 1] of TScreen;
     Win: array[0..MAX_PANES - 1] of PTermWindow;
     PaneTerm: array[0..MAX_PANES - 1] of integer;  // index in WClasses or -1
-    PaneConnect: array[0..MAX_PANES - 1] of string; // ad-hoc free connection
     // New persistent workspaces are launched by their daemon, not by this UI.
     // The TPty objects hold resolved launch data until the grandchild owns
     // them, making it the real parent and only reaper of every initial pane.
@@ -3448,7 +3447,8 @@ begin
   // the on-disk preference remains untouched.
   if SshEntryMode then
     Cfg.ServerMode := 'always';
-  DeferPaneSpawn := SshEntryMode or SameText(Cfg.ServerMode, 'always');
+  DeferPaneSpawn := SshEntryMode or (CliProfileName <> '') or
+    SameText(Cfg.ServerMode, 'always');
   if Cfg.Palette = 'bw' then
     AppPalette := apBlackWhite
   else if Cfg.Palette = 'mono' then
@@ -3494,8 +3494,6 @@ begin
     RemoteGeomDirtyPanes[i] := False;
   end;
   SyncTerminalSize;
-  for i := 0 to MAX_PANES - 1 do
-    PaneConnect[i] := '';
   ActiveProfile := -1;
   ActiveWindow := -1;
   SessionTabs := ['main'];
@@ -3554,6 +3552,22 @@ begin
   SetCanonicalDesktop(DeskW, DeskH, True, False);
 
   CurrentSessionName := '';
+  if CliProfileName <> '' then
+  begin
+    // Recheck the catalog loaded by this UI. Never fall back to a
+    // different profile if the requested one changed since CLI validation.
+    ActiveProfile := FindProfile(CliProfileName);
+    ActiveWindow := ProfileStartWindow(ActiveProfile, False);
+    if (ActiveProfile >= 0) and
+       ((ActiveWindow >= 0) or (Length(Profiles[ActiveProfile].Windows) = 0)) and
+       ActivateProfile(ActiveProfile, ActiveWindow) then Exit;
+    SkipSave := True;
+    AbortRun := True;
+    System.ExitCode := 1;
+    WriteLn(StdErr, 'superterm: ', UiText('cannot open profile ',
+      'no se puede abrir el perfil '), CliProfileName);
+    Exit;
+  end;
   if AttachRequested then
   begin
     if AttachSocket = '' then
@@ -3567,8 +3581,12 @@ begin
     // A cmQuit posted here would be lost (TGroup.Execute sets EndState
     // to 0 when entering Run), so AbortRun is flagged and the main
     // program skips Run; no workspace is built
-    if AttachFailReason <> '' then
+    if AttachSocket <> '' then
+    begin
+      System.ExitCode := 3;
+      if AttachFailReason = '' then AttachFailReason := 'cannot restore session snapshot';
       WriteLn(StdErr, 'superterm: ', AttachFailReason);
+    end;
     SkipSave := True;
     AbortRun := True;
     Exit;
@@ -4015,7 +4033,6 @@ begin
   if AMaxSB <= 0 then
     AMaxSB := DEFAULT_SCROLLBACK;
   PaneTerm[i] := ASysIdx;
-  PaneConnect[i] := ''; // callers with a free connection set it afterwards
   Scr[i] := TScreen.Create(pw, ph, AMaxSB);
   Panes[i] := TPty.Create;
   FallbackCmd := '';
@@ -5062,7 +5079,6 @@ begin
     Scr[j] := Scr[j - 1];
     Win[j] := Win[j - 1];
     PaneTerm[j] := PaneTerm[j - 1];
-    PaneConnect[j] := PaneConnect[j - 1];
     if Win[j] <> nil then
     begin
       Win[j]^.SetPaneIdx(j);
@@ -5072,7 +5088,6 @@ begin
   Scr[NewIdx] := nil;
   Win[NewIdx] := nil;
   PaneTerm[NewIdx] := -1;
-  PaneConnect[NewIdx] := '';
   // one rule for every way of creating a window: centred, at the size its
   // class asks for, and nothing already open is touched
   NextRect := NewWindowRect(ASysIdx);
@@ -5093,7 +5108,6 @@ begin
       Scr[j] := Scr[j + 1];
       Win[j] := Win[j + 1];
       PaneTerm[j] := PaneTerm[j + 1];
-      PaneConnect[j] := PaneConnect[j + 1];
       if Win[j] <> nil then
       begin
         Win[j]^.SetPaneIdx(j);
@@ -5103,7 +5117,6 @@ begin
     Scr[OldCount] := nil;
     Win[OldCount] := nil;
     PaneTerm[OldCount] := -1;
-    PaneConnect[OldCount] := '';
     if Lay.Focused >= OldCount then
       Lay.Focused := OldCount - 1;
     // nothing was added, so no window moved: nothing to re-tile
@@ -5243,7 +5256,6 @@ begin
     Scr[i] := nil;
     Win[i] := nil;
     PaneTerm[i] := -1;
-    PaneConnect[i] := '';
   end;
 end;
 
@@ -5301,7 +5313,6 @@ begin
         FreeAndNil(Panes[i]);
       end;
       PaneTerm[i] := -1;
-      PaneConnect[i] := '';
     end;
   finally
     if Desktop <> nil then
@@ -5354,7 +5365,6 @@ begin
       Panes[i] := nil;
       Scr[i] := nil;
       PaneTerm[i] := -1;
-      PaneConnect[i] := '';
     end;
     // Unlock may repaint the now-empty desktop. Keep the layout alive for
     // that last FreeVision operation, but guarantee it is relinquished even
@@ -6459,6 +6469,22 @@ end;
 // existing profile/wizard call sites.
 procedure TSuperApp.PromoteToServer;
 begin
+  if CliProfileName <> '' then
+  begin
+    // The creation lock is authoritative if a peer raced the CLI check.
+    // No panel command runs until this new session owns its listener.
+    CliProfileName := '';
+    if not PromoteWorkspace(CliSessionName, True, True) then
+    begin
+      SkipSave := True;
+      AbortRun := True;
+      System.ExitCode := 1;
+      WriteLn(StdErr, 'superterm: ', UiText('could not start profile session',
+        'no se pudo crear la sesion desde el perfil'));
+    end;
+    CliSessionName := '';
+    Exit;
+  end;
   // Only the initial restricted SSH entry has no independent workspace to
   // recover.  Later New-session transactions, even in an SSH UI, can restore
   // their old daemon and must not poison the application with AbortRun.
@@ -6615,6 +6641,17 @@ var
 begin
   Result := False;
   case E.Kind of
+    sekTabMeta:
+      begin
+        if (TabScreens >= 0) or not Remote.DecodeSnapshot(E.Data, TabSnapshot)
+          or (Length(TabSnapshot.TabNames) = 0) then Exit;
+        SessionTabs := TabSnapshot.TabNames;
+        ActiveTab := TabSnapshot.ActiveTab;
+        TabSnapshot := Default(TSessionSnapshot);
+        RebuildMenu;
+        if StatusLine <> nil then StatusLine^.DrawView;
+        if not Remote.AcknowledgeTab then Exit;
+      end;
     sekTabBegin:
       begin
         if (TabScreens >= 0) or not Remote.DecodeSnapshot(E.Data, TabSnapshot)
@@ -7098,7 +7135,7 @@ var
   WS: TProfileWindowSpec;
   PS: TProfilePaneSpec;
   AdHoc: TWindowClass;
-  i, n, SysIdx: integer;
+  i, n, SysIdx, W, P: integer;
   DeskW, DeskH: Longint;
   Started, OldDefer: boolean;
   CommandOverride, LocalCmd, ShellFor, TitleS: string;
@@ -7128,6 +7165,21 @@ begin
   if (AWindow < 0) or (AWindow >= Length(Profiles[AProfile].Windows)) or
      (not Profiles[AProfile].Windows[AWindow].Enabled) then
     Exit;
+  // Validate connection references across the entire profile before
+  // switching workspaces or launching any command. A missing SSH class
+  // must never turn a remote command into a local shell command.
+  for W := 0 to High(Profiles[AProfile].Windows) do
+  begin
+    if (W <> AWindow) and not Profiles[AProfile].Tabs then Continue;
+    WS := Profiles[AProfile].Windows[W];
+    if not WS.Enabled then Continue;
+    for P := 0 to High(WS.Panes) do
+    begin
+      if not WS.Panes[P].Enabled or (WS.Panes[P].WClass = '') then Continue;
+      SysIdx := FindWindowClass(WS.Panes[P].WClass);
+      if (SysIdx < 0) or not WClasses[SysIdx].Enabled then Exit;
+    end;
+  end;
   // switching profiles while attached: the remote session is closed
   // and the new workspace is built locally (re-promoted at the end)
   WasRemote := RemoteMode;
@@ -7222,8 +7274,9 @@ begin
         LocalCmd := ComposePaneCommand(AdHoc, PS.Cmd, PS.PostConnect,
           PS.Connect, Cfg.Shell, Cfg.LoginShell);
         StartPaneEx(i, PS.Cwd, LocalCmd, -1, '', '', TitleS, PS.ScrollBack);
-        PaneConnect[i] := PS.Connect;
       end;
+      if PS.Enabled and (Panes[i] <> nil) then
+        Panes[i].RememberConnection(PS.WClass, PS.Cmd, PS.Connect, PS.PostConnect);
       // custom title saved in the profile: wins over class/cwd
       if (PS.Title <> '') and (Win[i] <> nil) then
       begin
@@ -7397,26 +7450,10 @@ begin
       Result.Panes[i].FullScreen := Win[i]^.FullScreen;
     end;
     if (PaneTerm[i] >= 0) and (PaneTerm[i] < Length(WClasses)) then
-      Result.Panes[i].WClass := WClasses[PaneTerm[i]].Name
-    else if Panes[i] <> nil then
-    begin
-      if PaneConnect[i] <> '' then
-        Result.Panes[i].Connect := PaneConnect[i]
-      else
-      begin
-        Panes[i].QueryState;
-        // an interactive shell is captured as an empty cmd (= plain shell)
-        if not IsPlainShell(Panes[i].TitleArgs, Panes[i].TitleCmd) then
-        begin
-          if Length(Panes[i].TitleArgs) > 0 then
-            Result.Panes[i].Cmd := ArgsAsShell(Panes[i].TitleArgs)
-          else
-            Result.Panes[i].Cmd := Panes[i].TitleCmd;
-        end;
-        Result.Panes[i].Cwd := Panes[i].TitleCwd;
-      end;
-    end
-    else if HaveRL and (i < Length(RL.Panes)) then
+      Result.Panes[i].WClass := WClasses[PaneTerm[i]].Name;
+    if Panes[i] <> nil then
+      CapturePaneLaunch(Panes[i], Result.Panes[i])
+    else if (Result.Panes[i].WClass = '') and HaveRL and (i < Length(RL.Panes)) then
     begin
       if not IsPlainShell(NoArgs, RL.Panes[i].Cmd) then
         Result.Panes[i].Cmd := RL.Panes[i].Cmd;
@@ -7757,7 +7794,8 @@ begin
       WizardCommand(ConnectCmd[I], PostConnectCmd[I]), -1, '', '',
       UiText('wizard ', 'asistente ') + IntToStr(I + 1), DEFAULT_SCROLLBACK);
     // remember the free-form connection to save this as a profile
-    PaneConnect[I] := Trim(ConnectCmd[I]);
+    if Panes[I] <> nil then
+      Panes[I].RememberConnection('', '', Trim(ConnectCmd[I]), Trim(PostConnectCmd[I]));
     if Win[I] = nil then
       Started := False;
   end;
@@ -8056,7 +8094,6 @@ begin
     Scr[j] := Scr[j + 1];
     Win[j] := Win[j + 1];
     PaneTerm[j] := PaneTerm[j + 1];
-    PaneConnect[j] := PaneConnect[j + 1];
     if Win[j] <> nil then
     begin
       Win[j]^.SetPaneIdx(j);
@@ -8066,7 +8103,6 @@ begin
   Scr[MAX_PANES - 1] := nil;
   Win[MAX_PANES - 1] := nil;
   PaneTerm[MAX_PANES - 1] := -1;
-  PaneConnect[MAX_PANES - 1] := '';
   // The local resize cache and zero-only crop offsets use the same pane
   // indexes as the arrays above. The server excludes the requester from the
   // kill event, so this local close must invalidate them itself.
@@ -8486,6 +8522,8 @@ begin
   // actually uses can be re-entered, or leaving superterm never leaves it.
   if HostAlternateScreen then
     WriteRaw(#27'[?1049h');
+  // Drop the fullscreen pane's character sets and insert mode before FV.
+  WriteRaw(#15#27'(B'#27')B'#27'[4l');
   if ButtonCount <> 0 then
     WriteRaw(#27'[0m'#27'[?7l'#27'[?25h' +
       #27']22;default'#27'\');
@@ -9741,7 +9779,6 @@ begin
     Scr[j] := Scr[j + 1];
     Win[j] := Win[j + 1];
     PaneTerm[j] := PaneTerm[j + 1];
-    PaneConnect[j] := PaneConnect[j + 1];
     if Win[j] <> nil then
     begin
       Win[j]^.SetPaneIdx(j);
@@ -9751,7 +9788,6 @@ begin
   Scr[MAX_PANES - 1] := nil;
   Win[MAX_PANES - 1] := nil;
   PaneTerm[MAX_PANES - 1] := -1;
-  PaneConnect[MAX_PANES - 1] := '';
   if OldFocused > APane then
     Lay.Focused := OldFocused - 1
   else
@@ -9775,7 +9811,7 @@ var
   At, NewIdx, PC, Cols, Rows: Longint;
   Dir: byte;
   TitleS, TermS: string;
-  OldCount, j, OuterW, OuterH: integer;
+  OldCount, j, OuterW, OuterH, History: integer;
   SDir: TSplitDir;
   FinalRect: Objects.TRect;
   Slot: st_layout.TRect;
@@ -9783,7 +9819,7 @@ begin
   if CopyMode then
     EndCopyMode(False);
   if not DecodeNewPaneEv(AData, At, NewIdx, PC, Dir, Cols, Rows,
-    TitleS, TermS) then
+    TitleS, TermS, History) then
     Exit;
   if (Lay.PaneCount + 1 <> PC) or (PC > MAX_PANES) or
      ((Lay.PaneCount > 0) and ((At < 0) or (At >= Lay.PaneCount))) then
@@ -9814,7 +9850,6 @@ begin
     Scr[j] := Scr[j - 1];
     Win[j] := Win[j - 1];
     PaneTerm[j] := PaneTerm[j - 1];
-    PaneConnect[j] := PaneConnect[j - 1];
     if Win[j] <> nil then
     begin
       Win[j]^.SetPaneIdx(j);
@@ -9833,8 +9868,7 @@ begin
   Panes[NewIdx] := nil;
   Win[NewIdx] := nil;
   PaneTerm[NewIdx] := FindWindowClass(TermS);
-  PaneConnect[NewIdx] := '';
-  Scr[NewIdx] := TScreen.Create(Cols, Rows, DEFAULT_SCROLLBACK);
+  Scr[NewIdx] := TScreen.Create(Cols, Rows, History);
   if Trim(TitleS) = '' then
     TitleS := UiText('session pane', 'panel de sesion');
   // Cols/Rows are already the daemon-resolved class/global properties.  Build
@@ -9866,7 +9900,6 @@ begin
       Scr[j] := Scr[j + 1];
       Win[j] := Win[j + 1];
       PaneTerm[j] := PaneTerm[j + 1];
-      PaneConnect[j] := PaneConnect[j + 1];
       if Win[j] <> nil then
       begin
         Win[j]^.SetPaneIdx(j);
@@ -9876,7 +9909,6 @@ begin
     Scr[OldCount] := nil;
     Win[OldCount] := nil;
     PaneTerm[OldCount] := -1;
-    PaneConnect[OldCount] := '';
     Exit;
   end;
   // same rule as the local path: a new pane does not disturb the others
@@ -11063,6 +11095,7 @@ var
   // Keep the full Darwin clock when comparing with RemoteZoomSentTick.
   Tick: QWord;
   RemoteEvent: TSessionEvent;
+  HistoryBlock: TMemoryStream;
   PendingEvent: TEvent;
   SavedSuppress, SavedSettling: boolean;
   // bounded drain of the session socket, so a flooding pane cannot starve
@@ -11216,7 +11249,26 @@ begin
       begin
         Inc(Drained);
       case RemoteEvent.Kind of
-        sekTabBegin, sekTabScreen, sekTabReady:
+        sekHistory:
+          // Match the source at snapshot time, even if a pane has moved
+          // since READY. A closed or reset pane no longer owns this token.
+          if (RemoteEvent.Pane >= 0) and (RemoteEvent.Pane < MAX_PANES) then
+            for I := 0 to Lay.PaneCount - 1 do
+              if (Scr[I] <> nil) and
+                 (Scr[I].HistorySource = RemoteEvent.Pane + 1) then
+              begin
+                HistoryBlock := TMemoryStream.Create;
+                try
+                  if Length(RemoteEvent.Data) > 0 then
+                    HistoryBlock.WriteBuffer(RemoteEvent.Data[0], Length(RemoteEvent.Data));
+                  HistoryBlock.Position := 0;
+                  if Scr[I].PrependHistory(HistoryBlock) then Touched[I] := True;
+                finally
+                  HistoryBlock.Free;
+                end;
+                Break;
+              end;
+        sekTabMeta, sekTabBegin, sekTabScreen, sekTabReady:
           begin
             if not ReceiveTab(RemoteEvent) then
             begin

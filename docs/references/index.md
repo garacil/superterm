@@ -1,6 +1,6 @@
 # Primary implementation references
 
-Last reviewed: 2026-09-01
+Last reviewed: 2027-01-01 (live-upgrade references added; earlier provenance retained)
 
 SuperTerm changes must be based on the matching implementation source or a
 primary specification. This catalogue records provenance separately from
@@ -19,9 +19,14 @@ the publisher supplies no clear redistribution grant.
 | Free Vision fork | [Free Pascal source commit 0d122c49534b480be9284c21bd60b53d99904346](https://gitlab.com/freepascal.org/fpc/source/-/commit/0d122c49534b480be9284c21bd60b53d99904346) | vendored in `vendor/fv322/` | Per-file upstream notices permit redistribution and modification; local modifications are recorded in `vendor/fv322/README.md` | local README `474f780d37d63fb13d6bf45bb8a07ae1b372418ad77493e67ee6c7bab5817bc4` |
 | pyte 0.8.2 emulator | [selectel/pyte 0.8.2](https://github.com/selectel/pyte/tree/0.8.2) | installed dependency, not copied | LGPL-3.0 upstream; only its installed behavior is audited | version recorded by baseline |
 | Apple terminal APIs | [Apple termios manual](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/termios.3.html) | link-only | Apple documentation terms; no local copy required | archived HTML |
+| Linux executable replacement | [Linux man-pages, execve](https://man7.org/linux/man-pages/man2/execve.2.html) | link-only | Primary manual linked, not redistributed | reviewed 2027-01-01 |
+| Linux anonymous checkpoints | [Linux man-pages, memfd_create](https://man7.org/linux/man-pages/man2/memfd_create.2.html) | link-only | Primary manual linked, not redistributed | reviewed 2027-01-01 |
+| Linux file sealing | [Linux man-pages, F_ADD_SEALS](https://man7.org/linux/man-pages/man2/F_ADD_SEALS.2const.html) | link-only | Primary manual linked, not redistributed | reviewed 2027-01-01 |
 
 For Free Pascal behavior, use the source matching the active compiler. The
-audited GNU/Linux host has FPC 3.2.2 sources under `/usr/lib/fpc/src`; another
-platform must locate its own matching official source rather than assume this
+September 2026 audit used FPC 3.2.2. The January 2027 live-upgrade validation
+used FPC 3.2.4 and its matching installed sources under `/usr/lib/fpc/src`,
+including `rtl/objpas/classes/streams.inc` and the Linux syscall wrappers.
+Another platform must locate its matching source rather than assume this
 path. For Free Vision behavior, use the exact fork in `vendor/fv322`, not an
 installed package copy.

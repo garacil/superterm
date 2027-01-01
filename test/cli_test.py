@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """superterm test: bilingual CLI (list/send/capture/kill, help, exit codes)."""
 import os
+import re
 import sys
 import time
 
@@ -137,6 +138,32 @@ check('capture -o writes file', r.returncode == 0 and
       os.path.exists(out) and 'CLI_TOKEN_7' in open(out).read())
 check('capture -o keeps stdout clean', r.stdout == '')
 
+os.chmod(out, 0o640)
+os.symlink('cap.txt', out + '.link')
+r = run_cli(['capture', '.', '-o', out + '.link'], HOME)
+check('capture preserves relative link and target mode',
+      r.returncode == 0 and os.path.islink(out + '.link') and
+      os.stat(out).st_mode & 0o777 == 0o640)
+with open(out, 'w') as f:
+    f.write('PREVIO')
+r = run_cli(['capture', '.:4294967297', '-o', out], HOME)
+check('oversized pane cannot alias 1 or truncate destination',
+      r.returncode == 1 and open(out).read() == 'PREVIO')
+for path in [HOME + '/absent/out'] + (['/dev/full'] if os.path.exists('/dev/full') else []):
+    r = run_cli(['capture', '.', '-o', path], HOME)
+    check('controlled capture error for ' + os.path.basename(path),
+          r.returncode == 1 and 'superterm:' in r.stderr)
+for args in (['capture', '.', '--lines', '4294967297'],
+             ['capture', '.', '-L', '1'], ['send', '.', '-K', 'Enter'],
+             ['resize', '.', 'axb']):
+    check('usage error for ' + ' '.join(args), run_cli(args, HOME).returncode == 2)
+for args in (['n'], ['key'], ['--', '-']):
+    check('literal send ' + ' '.join(args),
+          run_cli(['send', '-n', '.'] + args, HOME, stdin='').returncode == 0)
+time.sleep(.3)
+check('literal characters reached the shell', 'nkey-' in run_cli(['capture', '.'], HOME).stdout)
+run_cli(['send', '.', '-k', 'C-c'], HOME)
+
 # ---- send with keys and without newline ----
 r = run_cli(['send', '-n', '.', 'partial'], HOME)
 check('send -n exit 0', r.returncode == 0)
@@ -157,6 +184,24 @@ r = run_cli(['send', 'nada:1', 'x'], HOME)
 check('bad session exit 1', r.returncode == 1)
 r = run_cli(['send', SES + ':9', 'x'], HOME)
 check('bad pane exit 1', r.returncode == 1)
+
+# ---- pane title, timestamp and split direction ----
+created = run_cli(['list'], HOME).stdout.splitlines()[-1].split()[-2:]
+time.sleep(1.05)
+title = 'a' * 21 + 'ñ'
+check('rename accepts multibyte title', run_cli(['rename', '.:1', title], HOME).returncode == 0)
+check('list keeps the complete last character', title in run_cli(['list', '.'], HOME).stdout)
+for option in ('--right', '--down'):
+    check('create ' + option, run_cli(['new', '.:1', option], HOME).returncode == 0)
+    run_cli(['organize', '.', 'tile'], HOME)
+    sizes = [(int(x), int(y)) for x, y in re.findall(
+        r'(\d+)x(\d+)', run_cli(['list', '.'], HOME).stdout)]
+    check('tile follows ' + option, len(sizes) == 2 and
+          all((w < 60 and h >= 20) if option == '--right' else (w > 60 and h < 20)
+              for w, h in sizes))
+    run_cli(['close', '.:2'], HOME)
+check('created timestamp unchanged after edits',
+      created == run_cli(['list'], HOME).stdout.splitlines()[-1].split()[-2:])
 
 # ---- kill ----
 r = run_cli(['kill'], HOME)

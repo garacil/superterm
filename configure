@@ -24,7 +24,7 @@ Options:
 
 Examples:
   ./configure
-  ./configure --prefix="$HOME/.local" --sysconfdir="$HOME/.config/superterm"
+  ./configure --prefix="$HOME/.local" --sysconfdir="$HOME/.config"
   ./configure --install-deps
 EOF
 }
@@ -127,6 +127,14 @@ PYTHON_ESC=$(escape_sed "$PYTHON")
 PREFIX_ESC=$(escape_sed "$PREFIX")
 BINDIR_ESC=$(escape_sed "$BINDIR")
 SYSCONFDIR_ESC=$(escape_sed "$SYSCONFDIR")
+# Also accept the application directory documented by earlier releases.
+CONFIGDIR=${SYSCONFDIR%/}
+case "$CONFIGDIR" in
+  */superterm) ;;
+  *) CONFIGDIR="$CONFIGDIR/superterm" ;;
+esac
+PASDIR=$(printf '%s' "$CONFIGDIR" | sed "s/'/''/g")
+printf "  '%s/superterm.ini';\n" "$PASDIR" > "$PROJECT_DIR/src/st_sysconfig.inc"
 DOCDIR_ESC=$(escape_sed "$PREFIX/share/doc/superterm")
 DATADIR_ESC=$(escape_sed "$PREFIX/share/superterm")
 
@@ -155,6 +163,6 @@ EOF
 printf 'Configuration complete.\n'
 printf '  FPC:       %s (%s)\n' "$FPC" "$($FPC -iV 2>/dev/null || printf unknown)"
 printf '  Prefix:    %s\n' "$PREFIX"
-printf '  Config:    %s\n' "$SYSCONFDIR/superterm"
+printf '  Config:    %s\n' "$CONFIGDIR"
 printf '  Tests:     %s\n' "${PYTHON:-unavailable}"
 printf '\nRun: make release\n'

@@ -346,6 +346,7 @@ command_aliases = {
     'zoom': ('COMMAND: zoom', ['zoom', 'ampliar']),
     'organize': ('COMMAND: organize', ['organize', 'organizar']),
     'rename': ('COMMAND: rename', ['rename', 'renombrar']),
+    'upgrade': ('COMMAND: upgrade', ['upgrade', 'actualizar']),
     'resize': ('COMMAND: resize', ['resize', 'tamano', 'redimensionar']),
     'version': ('VERSION', ['version']),
 }

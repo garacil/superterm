@@ -1,4 +1,4 @@
-# superterm 5.2.16
+# superterm 5.2.18
 
 > **One live terminal workspace. Every SSH-capable screen.**
 
@@ -29,13 +29,17 @@ changes or custom network clients to install on that device:
 ssh -p 8022 user@server
 ```
 
-**[Download 5.2.16](https://github.com/garacil/superterm/releases/latest)** ·
+**[Download 5.2.18](https://github.com/garacil/superterm/releases/latest)** ·
 **[Run it locally](#run-locally)** ·
 **[Organize windows in tabs](docs/TABS.md)** ·
 **[Publish it over SSH](#publish-it-over-ssh)** ·
 **[SSH deployment quickstart](docs/SSH_QUICKSTART.md)** ·
 **[Read the SSH guide](docs/SSH_SERVER.md)** ·
 **[Visit superterm.org](https://www.superterm.org)**
+
+Version 5.2.18 adds [live server upgrades](docs/LIVE_UPGRADE.md) on GNU/Linux
+and [explicit profile launching](docs/CLI.md#sessions). The GNU/Linux release
+contains the portable, Arch, Debian and RPM packages with matching checksums.
 
 ![superterm four-pane workspace](screenshots/four-pane.png)
 
@@ -93,6 +97,26 @@ make release
 See [Installation](#installation) for package and system/user-local install
 options, or [`docs/BUILDING.md`](docs/BUILDING.md) for the complete build
 reference.
+
+### Update a live server on GNU/Linux
+
+Install the new executable at the original server path, then use that
+installed executable as the session's ordinary user:
+
+```sh
+superterm upgrade work
+# Spanish: superterm actualizar work
+```
+
+Both server builds must support compatible live-upgrade state. The command
+preserves the daemon PID, windows on every tab, running processes, SSH
+connections, scrollback and connected viewers. It also works from a pane in
+the session being upgraded. I/O pauses briefly while state is transferred.
+
+Sessions started with a release through 5.2.17 do not have this mechanism.
+They remain open on their original server. Installing a binary alone does
+not upgrade a running server. See the [complete procedure, refusals and
+validation scope](docs/LIVE_UPGRADE.md).
 
 ### Publish it over SSH
 
@@ -253,6 +277,9 @@ survive a host reboot; profiles and preferences do.
   Legacy `[t-*]` terminals and `[template.*]` INI/SQLite templates are still
   read and migrated. Automatic local fallback save/restore uses
   `~/.superterm/session.ini`.
+- `superterm --profile daily --session review` starts an independent copy of
+  a saved workspace. Each SSH pane reconnects using its own saved command;
+  existing sessions keep running. See [tabs and saved profiles](docs/TABS.md).
 - The quick session wizard launches one to four panes without editing a
   configuration file. Each pane accepts a connection command and optional
   post-connect input.
@@ -261,7 +288,8 @@ survive a host reboot; profiles and preferences do.
   `capture/capturar`, `kill/matar`, `new/nueva`, `close/cerrar`,
   `focus/foco`, `rename/renombrar`, `resize/tamano`,
   `minimize/minimizar`, `restore/restaurar`, `zoom/ampliar` and
-  `organize/organizar`. The built-in `--help` index documents every command;
+  `organize/organizar`, plus `upgrade/actualizar` for compatible GNU/Linux
+  servers. The built-in `--help` index documents every command;
   the narrative reference is [`docs/CLI.md`](docs/CLI.md).
 
 ```sh
@@ -570,7 +598,7 @@ Useful configure options:
 
 ```sh
 ./configure --prefix="$HOME/.local" \
-  --sysconfdir="$HOME/.config/superterm"
+  --sysconfdir="$HOME/.config"
 ./configure --with-fpc=/usr/local/bin/fpc
 ./configure --with-python=/usr/bin/python3
 ```
@@ -1027,6 +1055,8 @@ src/
 ├── st_cli.pas      Bilingual control-command parser and daemon client.
 ├── st_cli_help.pas Structured contextual CLI help and examples.
 ├── st_server.pas   Session daemon, live tabs, protocol and enumeration.
+├── st_server_upgrade.inc Private live-daemon checkpoint and restore.
+├── st_upgrade.pas  GNU/Linux sealed checkpoints and rehearsed exec.
 ├── st_ssh_entry.pas Restricted OpenSSH ForceCommand session adapter.
 ├── st_ssh_server.pas Dedicated sshd configuration and service administration.
 ├── st_session.pas  Fallback session and split tree serialization.
@@ -1050,8 +1080,9 @@ units plus the project-specific wide-screen and tmux mouse fixes.
 Prebuilt x86_64 GNU/Linux packages for every release are on the
 [releases page](https://github.com/garacil/superterm/releases/latest): a
 portable tarball for x86_64 GNU/Linux with glibc 2.34 or newer, plus `.deb`,
-`.rpm` and Arch `.pkg.tar.zst`. Each file ships with its `.sha256`; macOS arm64
-and universal builds are published from the `macos-support` branch.
+`.rpm` and Arch `.pkg.tar.zst`. Each file ships with its `.sha256`. Release
+5.2.18 publishes these GNU/Linux files only. Native macOS source support and
+the separate macOS packaging workflow remain available.
 
 To build from source instead, for a system install:
 
@@ -1061,7 +1092,7 @@ make release
 sudo make install
 ```
 
-The install contains the executable, README, all files under `docs/`, and an
+The install contains the executable, README, the Markdown guides in `docs/`, and an
 example configuration. An existing configuration is never overwritten.
 The optional TCP service is never enabled merely by copying files; prepare or
 refresh it explicitly with `sudo superterm ssh-server setup` as described in
@@ -1071,7 +1102,7 @@ For a user-local install:
 
 ```sh
 ./configure --prefix="$HOME/.local" \
-  --sysconfdir="$HOME/.config/superterm"
+  --sysconfdir="$HOME/.config"
 make install
 ```
 

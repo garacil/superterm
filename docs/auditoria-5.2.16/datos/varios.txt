@@ -1,0 +1,29 @@
+superterm 5.2.16
+--session marcador= True salida= 0 timeout= False
+antes PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                    python3 /tmp/stl  200x40   10000
+2     large                  local    -                    python3 /tmp/stl  200x40   10000
+3     large                  local    -                    python3 /tmp/stl  200x40   10000
+4     large                  local    -                    python3 /tmp/stl  200x40   10000
+5     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+attach marcador= True salida= 0 timeout= False
+después 5     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+antes PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                    python3 /tmp/stl  200x40   10000
+2     large                  local    -                    python3 /tmp/stl  200x40   10000
+3     large                  local    -                    python3 /tmp/stl  200x40   10000
+4     large                  local    -                    python3 /tmp/stl  200x40   10000
+5     large                  local    -                    python3 /tmp/stl  200x40   10000
+6     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+attach marcador= False salida= 0 timeout= True
+final b'   \x1b[45;50H        \x1b[45;59H    \x1b[1;1H\x1b(B\x1b[?7h\x1b[?25h\x1b[?1049l\x1b[H\x1b[?12l\x1b[?25h\x1b[?12;25h\x1b[H\x1b[u\x1b8\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1015l\x1b[?1006l\x1b[?2004l\x1b[?9l\x1b[?1034h\x1b[?1036l'
+captura del primer panel bytes 1990051 filas de 198 X 10000 marcador True
+después 6     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+antes PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+2     large                  local    -                    python3 /tmp/stl  200x40   10000
+3     large                  local    -                    python3 /tmp/stl  200x40   10000
+4     large                  local    -                    python3 /tmp/stl  200x40   10000
+5     large                  local    -                    python3 /tmp/stl  200x40   10000
+attach marcador= True salida= 0 timeout= False
+después 5     large                  local    -                    python3 /tmp/stl  200x40   10000

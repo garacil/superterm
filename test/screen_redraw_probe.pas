@@ -10,7 +10,7 @@ program screen_redraw_probe;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, st_screen;
+  Classes, SysUtils, st_screen;
 
 var
   Failed: boolean = False;
@@ -113,7 +113,110 @@ begin
   end;
 end;
 
+procedure ScreenCases;
+const
+  Rows = 'ABCDE'#13#10'FGHIJ'#13#10'KLMNO'#27'[2;3H';
+  Wide = #$E6#$BC#$A2;
+var
+  S: TScreen;
+
+  procedure Expect(const AName, Data, Top, Middle, Bottom: RawByteString;
+    W: integer = 10);
+  begin
+    S.Free;
+    S := TScreen.Create(W, 3, 10);
+    Feed(S, Data);
+    Check(AName, (S.RenderSelection(0, 0, 0, W-1) = Top) and
+       (S.RenderSelection(1, 0, 1, W-1) = Middle) and
+       (S.RenderSelection(2, 0, 2, W-1) = Bottom));
+  end;
+
 begin
+  S := nil;
+  try
+    Expect('ED0', Rows + #27'[J', 'ABCDE', 'FG', '');
+    Expect('ED1', Rows + #27'[1J', '', '   IJ', 'KLMNO');
+    Expect('ED3', 'old'#13#10'A'#13#10'B'#13#10'C'#27'[3J', 'A', 'B', 'C');
+    Expect('DCH', 'ABCDE'#27'[4G'#27'[4P', 'ABC', '', '', 5);
+    Expect('REP across margin', 'x'#27'[6b!', 'xxxx', 'xxx!', '', 4);
+    Expect('IRM', 'ab'#13#27'[4hX'#27'[4l', 'Xab', '', '');
+    Expect('DEC graphics', #27'(0lqqk'#27'(B',
+      #$E2#$94#$8C#$E2#$94#$80#$E2#$94#$80#$E2#$94#$90, '', '');
+    Expect('wide selection', 'A'+Wide+'B', 'A'+Wide+'B', '', '');
+    Expect('combining at margin', 'abce'#$CC#$81, 'abce'#$CC#$81, '', '', 4);
+    Expect('conceal', 'A'#27'[8mTEST'#27'[28mB', 'A    B', '', '');
+    Expect('saved wrap', 'A'#27'7BCD'#27'8X', 'AXCD', '', '', 4);
+    S.ResetHard;
+    Feed(S, #27'[48;2;12;34;56mA'#27'[K');
+    Check('erase RGB', S.Grid[0][1].BgRGB = $010C2238);
+    Feed(S, #27'[?1049hTEMP'#13#10'B'#13#10'C');
+    S.Resize(4, 2);
+    Feed(S, #27'[?1049l');
+    Check('no alternate history', S.HistoryRows = 0);
+  finally
+    S.Free;
+  end;
+end;
+
+procedure HistoryCases;
+var
+  A, B: TScreen;
+  M: TMemoryStream;
+  H: TGridArray;
+  I, X: integer;
+  R, T: TRow;
+  Good: boolean;
+  Why: string;
+begin
+  A := TScreen.Create(10, 3, 6);
+  B := TScreen.Create(1, 1, 0);
+  M := TMemoryStream.Create;
+  try
+    Feed(A, 'one'#13#10'two'#13#10#27'[32mX'#27'[0mY'#13#10 +
+      #$E6#$BC#$A2#13#10#13#10'six'#13#10'seven'#13#10'abc' +
+      #27'[38;2;12;34;56m'#27'[?1049hTEMP'#27'[>4;');
+    H := A.SnapshotRows;
+    A.SaveToStream(M, 1);
+    M.Position := 0;
+    Check('visible snapshot before history', B.LoadFromStream(M) and
+      (B.HistoryRows = 0) and (B.HistorySource = 1) and (Length(H) = 5));
+    // Complete a split CSI, return to the main grid and scroll a live line
+    // while old history is still in flight.
+    Feed(A, '2m'#27'[?1049lX'#13#10'live');
+    Feed(B, '2m'#27'[?1049lX'#13#10'live');
+    Check('resumed parser and alternate cursor', SameScreen(A, B, Why) and
+      (B.ModifyOtherKeys = 2) and (B.AttrFgRGB = $010C2238));
+    Good := True;
+    for I := High(H) downto 0 do
+    begin
+      M.Clear;
+      TScreen.WriteHistoryRow(M, H[I]);
+      M.Position := 0;
+      Good := Good and B.PrependHistory(M);
+    end;
+    Good := Good and (A.HistoryRows = B.HistoryRows);
+    for I := 0 to A.HistoryRows - 1 do
+    begin
+      R := A.AbsRow(I);
+      T := B.AbsRow(I);
+      Good := Good and (Length(R) = Length(T));
+      for X := 0 to High(R) do Good := Good and SameCell(R[X], T[X]);
+    end;
+    Check('history contents and order', Good);
+    Feed(B, #27'[3J');
+    Check('ED3 cancels pending blocks', (B.HistorySource = 0) and (B.HistoryRows = 0));
+  finally
+    M.Free;
+    B.Free;
+    A.Free;
+  end;
+end;
+
+begin
+  ScreenCases;
+  HistoryCases;
+  RoundTrip('insert mode', 10, 3, 'abc'#13#27'[4h', 'X');
+  RoundTrip('G1 graphics', 10, 3, #27')0'#14'lq', 'qk'#15'abc');
   RoundTrip('renditions', 40, 8,
     #27'[1;31mbold red'#27'[0m '#27'[2;94mfaint bright'#27'[0m'#13#10 +
     #27'[4;7;43munder rev'#27'[0m '#27'[8mhidden'#27'[28m '#27'[105mbg'#13#10 +

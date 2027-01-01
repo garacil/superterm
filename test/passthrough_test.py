@@ -8,6 +8,7 @@ the pane is maximized -- and the window manager comes back on restore.
 import os
 import sys
 import time
+import termios
 
 sys.path.insert(0, os.path.dirname(__file__))
 import stlib
@@ -57,6 +58,7 @@ check('windowed keeps the wide glyph', b'\xe6\xbc\xa2' in win)
 
 # ---- fullscreen: the pane owns the terminal -> passthrough ----
 c.send(stlib.FULLSCREEN_CHORD, 1.4)
+check('host does not translate raw CR/LF', not termios.tcgetattr(c.fd)[1] & termios.OPOST)
 check('maximize hides the menu', 'Detach' not in c.text())
 base = len(c.raw())
 c.send(RICH, 0.5)
@@ -73,6 +75,33 @@ check('restore brings the menu back', 'Detach' in c.text())
 check('restore redraws a window frame',
       ('┌' in '\n'.join(c.screen.display)) or
       ('╔' in '\n'.join(c.screen.display)))
+
+# Fill the pane with distinct rows. One more line must shift the interior
+# and preserve the window frame without retransmitting the entire grid.
+with open(os.path.join(HOME, 'shift.py'), 'w') as f:
+    f.write("""import os, tty
+tty.setraw(0)
+for i in range(48):
+    os.write(1, bytes([65 + i % 26]) * 90 + b'\\r\\n')
+os.write(1, b'WAIT_ROW')
+os.read(0, 1)
+os.write(1, b'\\r\\nLAST_ROW')
+os.read(0, 1)
+""")
+c.send(b'python3 "$HOME/shift.py"\r', .5)
+check('scroll fixture has settled', c.wait_until(lambda t: 'WAIT_ROW' in t, 5))
+before = c.screen.display[:]
+base = len(c.raw())
+c.send(b'a', .5)
+check('new last row arrived', c.wait_until(lambda t: 'LAST_ROW' in t, 5))
+after = c.screen.display
+rows = [i for i, row in enumerate(before) if 'WAIT_ROW' in row or
+        any(chr(x) * 90 in row for x in range(65, 91))]
+check('every previous row moves up with its original contents',
+      len(rows) >= 20 and all(before[i][1:91] == after[i-1][1:91]
+                              for i in rows[1:]))
+check('the menu and frame stay put', before[:2] == after[:2])
+check('one scroll costs less than 1500 bytes', len(c.raw()) - base < 1500)
 
 c.send(b'\x11x', 1.5)   # Alt-X: last viewer closes the live session
 c.wait_exit(timeout=6.0)

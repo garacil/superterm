@@ -16,6 +16,7 @@ uses
   Classes, SysUtils,
   BaseUnix, Unix,
   IniFiles, Sockets, st_wclass, st_session, st_poll, st_cpu, st_os,
+  {$ifdef linux}st_upgrade,{$endif}
   st_config, st_profiles, st_layout, st_pty, st_screen, st_debug;
 
 const
@@ -54,7 +55,7 @@ const
   // so they are never sent to it)
   FRAME_LAYOUT_EV = 26;    // same payload as FRAME_LAYOUT
   FRAME_KILLPANE_EV = 27;  // pane >= 0 closed; pane=-1 = whole workspace
-  FRAME_NEWPANE_EV = 28;   // At,NewIdx,PaneCount,Dir,Cols,Rows,Title,Term
+  FRAME_NEWPANE_EV = 28;   // At,NewIdx,PaneCount,Dir,Cols,Rows,Title,Term[,History]
   FRAME_RESIZE_EV = 29;    // Longint Cols,Rows (pane in header)
   FRAME_TITLE_EV = 30;     // string Title (pane in header)
   FRAME_FOCUS_EV = 31;     // focused pane (pane in header)
@@ -93,7 +94,10 @@ const
 
   FRAME_TAB = 44;          // operation in pane, name or index in data
   FRAME_TAB_ACK = 45;      // viewer has installed this desktop revision
+  FRAME_HISTORY = 47;       // deferred immutable rows, newest to oldest
+  FRAME_TAB_META = 48;      // FRAME_SESSION payload, same panels and screens
   FRAME_CTL_TABS = 46;     // all desktops as a profile, without screen data
+  FRAME_CTL_UPGRADE = 49;  // explicit local request, never a path
   TAB_CREATE = 1;
   TAB_SELECT = 2;
   TAB_RENAME = 3;
@@ -186,6 +190,7 @@ const
   //     metadata and never propose geometry. The existing Minimized geometry
   //     byte carries stable icon slot + 1 (zero still means restored).
   ATTACH_PROTO_VER = 16;
+  ATTACH_CAP_STREAM = 4;   // READY before scrollback, metadata-only tab edits
   ATTACH_CAP_TABS = 2;     // accepts replacement snapshots on a live connection
   ATTACH_CAP_EVENTS = 1;   // bit0 of Caps: understands events 26+
 
@@ -334,7 +339,7 @@ type
   TSessionEventKind = (sekOutput, sekExit, sekError, sekLost,
     sekLayoutEv, sekLayoutPeerEv, sekKillPaneEv, sekNewPaneEv, sekResizeEv, sekTitleEv,
     sekFocusEv, sekHostSummaryEv, sekLayoutPreviewEv, sekShutdown,
-    sekSessionRenamedEv, sekTabBegin, sekTabScreen, sekTabReady, sekIgnore);
+    sekSessionRenamedEv, sekHistory, sekTabMeta, sekTabBegin, sekTabScreen, sekTabReady, sekIgnore);
 
   TSessionEvent = record
     Kind: TSessionEventKind;
@@ -452,6 +457,7 @@ type
     Created: string;
     SocketPath: string;
     Legacy: boolean;   // old single socket ~/.superterm/session.sock
+    UpgradeFormat: integer;
     Id: string;        // session identity (see st_pty.PaneSessionChain)
     // ids of the sessions inside whose panes this session currently has a
     // client (the union of the attached clients' chains)
@@ -485,6 +491,11 @@ function SuggestSessionName(const ABase: string): string;
 // permanent close of a detached session via its socket (FRAME_CLOSE);
 // waits briefly and returns True only if the daemon really died
 function CloseSessionAt(const APath: string): boolean;
+procedure CapturePaneLaunch(P: TPty; var Spec: TProfilePaneSpec);
+{$ifdef linux}
+function UpgradeSession(const Info: TSessionInfo; out Reply: string): boolean;
+procedure ResumeServerUpgrade;
+{$endif}
 // Rename the session listening on APath. Returns '' on success, or the
 // daemon's reason for refusing. ANewName comes back sanitized in ASettled,
 // which is the name the session actually has afterwards.
@@ -557,12 +568,13 @@ function DecodeLayoutPreviewBlob(const Data: TByteArray;
 // decodes the FRAME_NEWPANE_EV payload
 function DecodeNewPaneEv(const Data: TByteArray; out AAt, ANewIdx,
   APaneCount: Longint; out ADir: byte; out ACols, ARows: Longint;
-  out ATitle, ATerm: string): boolean;
+  out ATitle, ATerm: string; out AHistory: Longint): boolean;
 
 var
   AttachRequested: boolean = False;
   AttachSocket: string = '';   // socket resolved by the CLI ('' = selector)
   CliSessionName: string = ''; // name requested with --session/--sesion
+  CliProfileName: string = ''; // explicit new workspace, bypass startup picker
   // Set only by the restricted OpenSSH ForceCommand entry point.  The UI
   // then bypasses interactive startup selection and always materialises the
   // exact configured default session (which may legitimately have no panes).
@@ -684,6 +696,9 @@ type
     // output is queued behind it and the regular 8 MB cap resumes once this
     // prefix has drained.
     SnapshotPending: QWord;
+    History: array[0..MAX_PANES - 1] of TGridArray;
+    HistoryLeft: array[0..MAX_PANES - 1] of integer;
+    HistoryPane, HistorySources: integer;
     LastProgress: QWord;     // last tick with bytes accepted by its socket
     WriteUsed: integer;      // bytes sent during the current reactor turn
     FramesUsed: integer;     // frames handled during the current reactor turn
@@ -787,6 +802,11 @@ type
 
   TDetachedSession = class(TTabState)
   private
+    {$ifdef linux}
+    FExecutable: string;
+    FResumeReply: cint;
+    FResumeRollback: boolean;
+    {$endif}
     FTabs: array of TTabState;
     FActiveTab: integer;
     FSocketPath: string;
@@ -794,6 +814,7 @@ type
     FPidIdentity: string;
     FName: string;
     FProfile: string;
+    FCreated: string;
     FListener: cint;
     // Set only after the listener exists and the child hook has relinquished
     // the inherited UI. Before that edge, destructor must not touch objects
@@ -842,6 +863,11 @@ type
     FWorkerResultHead: integer;
     FWorkerResultCount: integer;
     FWorkerResultBytes: integer;
+    {$ifdef linux}
+    procedure Upgrade(AIdx: integer; const Data: TByteArray);
+    procedure SaveUpgrade(S: TUpgradeStream; Reply: cint);
+    procedure LoadUpgrade(S: TUpgradeStream);
+    {$endif}
     function CreateListener: boolean;
     function OwnsSocketPath: boolean;
     function AttachedCount: integer;
@@ -879,7 +905,8 @@ type
       const Data: TByteArray): boolean;
     function SendFrameToIdx(AIdx: integer; AKind: byte; APane: integer;
       const Buffer; ASize: integer): boolean;
-    function SendSnapshot(AIdx: integer): boolean;
+    function SendSnapshot(AIdx: integer; MetadataOnly: boolean = False): boolean;
+    procedure PumpHistory(AIdx: integer);
     procedure Broadcast(AKind: byte; APane: integer; const Buffer;
       ASize: integer; ANeedCaps: boolean; AExcept: integer);
     procedure FlushClient(AIdx: integer);
@@ -916,7 +943,7 @@ type
       const AData: TByteArray);
     function SpawnPaneForSpec(const AClass, ACmd, ACwd: string;
       var ACols, ARows: integer; out APty: TPty; out ATerm: string;
-      out ADefTitle: string; UseSize: boolean = False;
+      out ADefTitle: string; out AHistory: integer; UseSize: boolean = False;
       const Post: string = ''; const Connect: string = ''): boolean;
     procedure ClearTab(T: TTabState);
     function BuildTab(const W: TProfileWindowSpec): TTabState;
@@ -1966,6 +1993,7 @@ begin
             Info.Profile := Ini.ReadString('session', 'profile', '');
             Info.PaneCount := Ini.ReadInteger('session', 'panes', 0);
             Info.Pid := Ini.ReadInteger('session', 'pid', 0);
+            Info.UpgradeFormat := Ini.ReadInteger('session', 'upgrade', 0);
             Info.Created := Ini.ReadString('session', 'created', '');
             Info.Id := Ini.ReadString('session', 'id', '');
             Info.ClientChains := Ini.ReadString('session', 'client_chains', '');
@@ -2305,7 +2333,7 @@ end;
 
 function DecodeNewPaneEv(const Data: TByteArray; out AAt, ANewIdx,
   APaneCount: Longint; out ADir: byte; out ACols, ARows: Longint;
-  out ATitle, ATerm: string): boolean;
+  out ATitle, ATerm: string; out AHistory: Longint): boolean;
 var
   Stream: TMemoryStream;
 begin
@@ -2318,6 +2346,7 @@ begin
   ARows := 0;
   ATitle := '';
   ATerm := '';
+  AHistory := DEFAULT_SCROLLBACK;
   if Length(Data) < 3 * SizeOf(Longint) + 1 + 2 * SizeOf(Longint) then
     Exit;
   Stream := TMemoryStream.Create;
@@ -2334,6 +2363,8 @@ begin
       Exit;
     if not ReadTailString(Stream, ATerm) then
       Exit;
+    if Stream.Size - Stream.Position >= SizeOf(AHistory) then
+      Stream.ReadBuffer(AHistory, SizeOf(AHistory));
     Result := True;
   finally
     Stream.Free;
@@ -2571,6 +2602,8 @@ begin
         if DecodeLayoutPreviewBlob(AData, Preview) then
           AEvent.Kind := sekLayoutPreviewEv;
       end;
+    FRAME_HISTORY: AEvent.Kind := sekHistory;
+    FRAME_TAB_META: AEvent.Kind := sekTabMeta;
     FRAME_SESSION: AEvent.Kind := sekTabBegin;
     FRAME_SCREEN: AEvent.Kind := sekTabScreen;
     FRAME_READY: AEvent.Kind := sekTabReady;
@@ -2914,7 +2947,7 @@ begin
   Move(L, Data[SizeOf(Longint)], SizeOf(L));
   L := AHostH;
   Move(L, Data[2 * SizeOf(Longint)], SizeOf(L));
-  L := ATTACH_CAP_EVENTS or ATTACH_CAP_TABS;
+  L := ATTACH_CAP_EVENTS or ATTACH_CAP_TABS or ATTACH_CAP_STREAM;
   Move(L, Data[3 * SizeOf(Longint)], SizeOf(L));
   // tail 2: the chain of sessions this client runs inside of (empty from a
   // real terminal). An older daemon reads the four numbers and ignores it.
@@ -2943,7 +2976,10 @@ begin
   begin
     if not ReadFrameFromTimed(FSocket, Kind, Pane, Data, Deadline) then
     begin
-      FAttachError := 'session screen snapshot timed out';
+      if DeadlinePollMs(Deadline) <= 0 then
+        FAttachError := 'session screen snapshot timed out'
+      else
+        FAttachError := 'session closed during screen snapshot (incomplete or oversized frame)';
       CloseSocket;
       Exit;
     end;
@@ -2955,7 +2991,7 @@ begin
       CloseSocket;
       Exit;
     end;
-    Snapshot.Panes[I].ScreenData := Copy(Data, 0, Length(Data));
+    Snapshot.Panes[I].ScreenData := Data;
   end;
   if not ReadFrameFromTimed(FSocket, Kind, Pane, Data, Deadline) or
      (Kind <> FRAME_READY) then
@@ -3599,12 +3635,17 @@ begin
   // operation below which can raise (RTLEventCreate, LoadConfig or pipe).
   FName := SanitizeSessionName(AName);
   FProfile := AProfile;
+  FCreated := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now);
   FSocketPath := SessionSocketPathFor(FName);
   FMetaPath := SessionMetaPathFor(FName);
   // Cache this while the daemon is unquestionably the current process.  All
   // later sidecar generations must carry the same birth identity even if a
   // transient process-information query would fail during an update.
   FPidIdentity := ProcBirthIdentity(OsGetPid);
+  {$ifdef linux}
+  FExecutable := FpReadLink('/proc/self/exe');
+  FResumeReply := -1;
+  {$endif}
   FListener := -1;
   FOwnsPanes := False;
   FWorkerCount := 0;
@@ -5193,12 +5234,50 @@ begin
   end;
 end;
 
-function TDetachedSession.SendSnapshot(AIdx: integer): boolean;
+// Only prepare a block when the socket can progress and earlier output has
+// drained. Row arrays are immutable after being inserted into the ring. A
+// replacement snapshot drops unsent references and ordered frames already
+// sent can only reach the old desktop. Round-robin across history sources.
+procedure TDetachedSession.PumpHistory(AIdx: integer);
+var
+  C: ^TClientConn;
+  I, Slots, Cells: integer;
+  M: TMemoryStream;
+begin
+  C := @FClients[AIdx];
+  if (C^.HistorySources = 0) or (C^.OutBuf <> '') or (C^.Fd < 0) then Exit;
+  repeat
+    I := C^.HistoryPane;
+    C^.HistoryPane := (I + 1) mod MAX_PANES;
+  until C^.HistoryLeft[I] > 0;
+  M := TMemoryStream.Create;
+  try
+    Cells := 0;
+    repeat
+      Dec(C^.HistoryLeft[I]);
+      Slots := C^.HistoryLeft[I];
+      Inc(Cells, 1 + Length(C^.History[I][Slots]));
+      TScreen.WriteHistoryRow(M, C^.History[I][Slots]);
+      C^.History[I][Slots] := nil;
+    until (Slots = 0) or (M.Size >= 64 * 1024) or (Cells >= 32768);
+    if Slots = 0 then
+    begin
+      C^.History[I] := nil;
+      Dec(C^.HistorySources);
+    end;
+    SendFrameToIdx(AIdx, FRAME_HISTORY, I, M.Memory^, M.Size);
+  finally
+    M.Free;
+  end;
+end;
+
+function TDetachedSession.SendSnapshot(AIdx: integer; MetadataOnly: boolean): boolean;
 var
   Meta, ScreenData: TMemoryStream;
   Data: TByteArray;
   I: integer;
   Nodes: string;
+  Token: integer;
   GeomCnt, MinHostW, MinHostH, MatchFlag: Longint;
   LockedPanes: LongWord;
   HostSizesMatch: boolean;
@@ -5328,17 +5407,37 @@ begin
       Meta.Position := 0;
       Meta.ReadBuffer(Data[0], Meta.Size);
     end;
+    if MetadataOnly and ((FClients[AIdx].Caps and ATTACH_CAP_STREAM) <> 0) then
+      Exit(QueueSnapshotFrame(FRAME_TAB_META, -1, Data));
     if not QueueSnapshotFrame(FRAME_SESSION, -1, Data) then
       Exit;
   finally
     Meta.Free;
+  end;
+  FClients[AIdx].HistorySources := 0;
+  FClients[AIdx].HistoryPane := 0;
+  for I := 0 to MAX_PANES - 1 do
+  begin
+    FClients[AIdx].History[I] := nil;
+    FClients[AIdx].HistoryLeft[I] := 0;
   end;
   for I := 0 to FPaneCount - 1 do
   begin
     ScreenData := TMemoryStream.Create;
     try
       if FScreens[I] <> nil then
-        FScreens[I].SaveToStream(ScreenData);
+      begin
+        Token := 0;
+        if ((FClients[AIdx].Caps and ATTACH_CAP_STREAM) <> 0) and
+           (FScreens[I].HistoryRows > 0) then
+        begin
+          Token := I + 1;
+          FClients[AIdx].History[I] := FScreens[I].SnapshotRows;
+          FClients[AIdx].HistoryLeft[I] := Length(FClients[AIdx].History[I]);
+          Inc(FClients[AIdx].HistorySources);
+        end;
+        FScreens[I].SaveToStream(ScreenData, Token);
+      end;
       SetLength(Data, ScreenData.Size);
       if ScreenData.Size > 0 then
       begin
@@ -6011,7 +6110,7 @@ end;
 // without FreeVision: wcSSH -> structured argv; rest -> composed command
 function TDetachedSession.SpawnPaneForSpec(const AClass, ACmd, ACwd: string;
   var ACols, ARows: integer; out APty: TPty; out ATerm: string;
-  out ADefTitle: string; UseSize: boolean;
+  out ADefTitle: string; out AHistory: integer; UseSize: boolean;
   const Post, Connect: string): boolean;
 var
   CIdx, ReqCols, ReqRows, OuterW, OuterH: integer;
@@ -6023,6 +6122,7 @@ begin
   APty := nil;
   ATerm := '';
   ADefTitle := '';
+  AHistory := DEFAULT_SCROLLBACK;
   // Classes can be created or edited while this daemon remains alive.  A
   // cached definition would spawn the old command/size (or reject a newly
   // added class), so pane creation deliberately reloads this small config
@@ -6033,9 +6133,11 @@ begin
   if AClass <> '' then
   begin
     CIdx := FindClassByName(FCtlClasses, AClass);
-    if CIdx < 0 then
+    if (CIdx < 0) or not FCtlClasses[CIdx].Enabled then
       Exit;
     ATerm := FCtlClasses[CIdx].Name;
+    if FCtlClasses[CIdx].ScrollBack > 0 then
+      AHistory := FCtlClasses[CIdx].ScrollBack;
     // default title of the class (mirror of StartPaneEx in the UI)
     if FCtlClasses[CIdx].Title <> '' then
       ADefTitle := FCtlClasses[CIdx].Title
@@ -6117,7 +6219,9 @@ begin
     Result := APty.Spawn(ShellS, ExpandUserPath(CwdS), CmdS, ACols, ARows,
       '', FCtlCfg.LoginShell);
   end;
-  if not Result then
+  if Result then
+    APty.RememberConnection(AClass, ACmd, Connect, Post)
+  else
     FreeAndNil(APty);
 end;
 
@@ -6147,10 +6251,26 @@ begin
   Source.FPaneCount := 0;
 end;
 
+procedure CapturePaneLaunch(P: TPty; var Spec: TProfilePaneSpec);
+begin
+  P.QueryState;
+  Spec.Cwd := P.TitleCwd;
+  Spec.Cmd := P.ProfileCmd;
+  Spec.Connect := P.ProfileConnect;
+  Spec.PostConnect := P.ProfilePostConnect;
+  // Class arguments are resolved again on launch. Persist only the
+  // overrides from this window, never a resolved sshpass invocation.
+  if (Spec.WClass <> '') or (Spec.Connect <> '') then Exit;
+  if IsPlainShell(P.TitleArgs, P.TitleCmd) then Exit;
+  if Length(P.TitleArgs) > 0 then
+    Spec.Cmd := ArgsAsShell(P.TitleArgs)
+  else if P.TitleCmd <> '' then
+    Spec.Cmd := P.TitleCmd;
+end;
+
 function TTabState.Capture: TProfileWindowSpec;
 var
   I: integer;
-  P: TPty;
 begin
   Result := Default(TProfileWindowSpec);
   Result.Name := TabName;
@@ -6176,17 +6296,7 @@ begin
       Zoomed := FGeom[I].Zoomed;
       FullScreen := FGeom[I].FullScreen;
       WClass := FTerms[I];
-      P := FPanes[I];
-      if P <> nil then
-      begin
-        P.QueryState;
-        Cwd := P.TitleCwd;
-        if (WClass = '') and not IsPlainShell(P.TitleArgs, P.TitleCmd) then
-          if Length(P.TitleArgs) > 0 then
-            Cmd := ArgsAsShell(P.TitleArgs)
-          else
-            Cmd := P.TitleCmd;
-      end;
+      if FPanes[I] <> nil then CapturePaneLaunch(FPanes[I], Result.Panes[I]);
     end;
 end;
 
@@ -6253,6 +6363,7 @@ function TDetachedSession.BuildTab(const W: TProfileWindowSpec): TTabState;
 var
   T: TTabState;
   I, History, Cols, Rows, LastIcon: integer;
+  Rects: array[0..MAX_PANES - 1] of st_layout.TRect;
   PS: TProfilePaneSpec;
   G: TPaneGeom;
   Title: string;
@@ -6271,8 +6382,14 @@ begin
     T.FLayout.Focused := T.FFocused;
     T.FDeskW := W.DeskW;
     T.FDeskH := W.DeskH;
+    if not IsDesktopSizeValid(T.FDeskW, T.FDeskH) then
+    begin
+      T.FDeskW := FDeskW;
+      T.FDeskH := FDeskH;
+    end;
     NormalizeDesktopSize(T.FDeskW, T.FDeskH);
     T.FGeomValid := True;
+    T.FLayout.ComputeRects(T.FDeskW, T.FDeskH, Rects);
     LastIcon := -1;
     for I := 0 to High(W.Panes) do
       if W.Panes[I].Minimized and (W.Panes[I].IconSlot > LastIcon) then
@@ -6287,8 +6404,15 @@ begin
       G.BY := PS.BY;
       G.BW := PS.BW;
       G.BH := PS.BH;
-      if G.BW <= 0 then G.BW := T.FDeskW;
-      if G.BH <= 0 then G.BH := T.FDeskH;
+      if (G.BW <= 0) or (G.BH <= 0) then
+      begin
+        G.BX := Rects[I].X;
+        G.BY := Rects[I].Y;
+        G.BW := Rects[I].W - 2;
+        G.BH := Rects[I].H - 1;
+        if G.BW < 8 then G.BW := 8;
+        if G.BH < 5 then G.BH := 5;
+      end;
       if (G.BW > MAX_SCREEN_COLS) or (G.BH > MAX_SCREEN_ROWS) or
          (Abs(Int64(G.BX)) > MAX_SCREEN_COLS) or
          (Abs(Int64(G.BY)) > MAX_SCREEN_ROWS) then Exit;
@@ -6310,9 +6434,8 @@ begin
         Rows := T.FDeskH - 2 - IconBandRows(T.FDeskW, T.FDeskH, LastIcon);
       end;
       if not SpawnPaneForSpec(PS.WClass, PS.Cmd, PS.Cwd, Cols, Rows,
-        T.FPanes[I], T.FTerms[I], Title, True, PS.PostConnect, PS.Connect) then Exit;
-      History := PS.ScrollBack;
-      if History <= 0 then History := DEFAULT_SCROLLBACK;
+        T.FPanes[I], T.FTerms[I], Title, History, True, PS.PostConnect, PS.Connect) then Exit;
+      if PS.ScrollBack > 0 then History := PS.ScrollBack;
       T.FScreens[I] := TScreen.Create(Cols, Rows, History);
       G.Cols := Cols;
       G.Rows := Rows;
@@ -6336,7 +6459,17 @@ var
   Windows: TProfileWindowArray;
 begin
   if (P < 0) or (P > High(Profiles)) or not Profiles[P].Tabs then Exit;
-  Windows := Profiles[P].Windows;
+  // The UI passes the active index in the original, unfiltered profile.
+  Windows := nil;
+  J := -1;
+  for I := 0 to High(Profiles[P].Windows) do
+    if Profiles[P].Windows[I].Enabled then
+    begin
+      if I = Active then J := Length(Windows);
+      SetLength(Windows, Length(Windows) + 1);
+      Windows[High(Windows)] := Profiles[P].Windows[I];
+    end;
+  Active := J;
   if (Active < 0) or (Active > High(Windows)) or
      (Length(Windows) > MAX_TABS) then
     raise EInOutError.Create('invalid active tab or tab count');
@@ -6482,7 +6615,7 @@ begin
       if (FClients[I].Fd >= 0) and FClients[I].Ready then
       begin
         FClients[I].TabPending := FRevision;
-        if not SendSnapshot(I) then DropClient(I);
+        if not SendSnapshot(I, Op in [TAB_RENAME, TAB_LEFT, TAB_RIGHT]) then DropClient(I);
       end;
   finally
     StartPaneWorkers;
@@ -6497,7 +6630,7 @@ function TDetachedSession.DoNewPane(AOwner, AAt: integer; ADir: byte;
   out AErr: string): boolean;
 var
   Cols, Rows, L, PC: Longint;
-  OldCount, j, RollbackIdx: integer;
+  OldCount, j, RollbackIdx, History: integer;
   NewPty: TPty;
   NewScreen: TScreen;
   TermS, DefTitle, NewTitle: string;
@@ -6563,7 +6696,7 @@ begin
     TermS := '';
     DefTitle := '';
     if not SpawnPaneForSpec(AClass, ACmd, ACwd, Cols, Rows, NewPty,
-      TermS, DefTitle) then
+      TermS, DefTitle, History) then
     begin
       if AClass <> '' then
         AErr := 'unknown class or spawn failed'
@@ -6571,7 +6704,7 @@ begin
         AErr := 'spawn failed';
       Exit;
     end;
-    NewScreen := TScreen.Create(Cols, Rows, DEFAULT_SCROLLBACK);
+    NewScreen := TScreen.Create(Cols, Rows, History);
     if ATitle <> '' then
       NewTitle := ' ' + ATitle
     else if DefTitle <> '' then
@@ -6607,6 +6740,8 @@ begin
       Meta.WriteBuffer(Rows, SizeOf(Rows));
       WriteString(Meta, NewTitle);
       WriteString(Meta, TermS);
+      L := NewScreen.MaxScrollBack;
+      Meta.WriteBuffer(L, SizeOf(L));
       Data := nil;
       SetLength(Data, Meta.Size);
       Meta.Position := 0;
@@ -7339,6 +7474,10 @@ begin
   end;
 end;
 
+{$ifdef linux}
+{$I st_server_upgrade.inc}
+{$endif}
+
 procedure TDetachedSession.HandlePendingFrame(AIdx: integer; AKind: byte;
   APane: integer; const AData: TByteArray);
 var
@@ -7357,9 +7496,14 @@ begin
     FRAME_ATTACH:
       if not HandleAttach(AIdx, AKind, AData) then
         DropPending(AIdx);
-    FRAME_CTL_LIST..FRAME_CTL_INFO, FRAME_CTL_TABS:
+    FRAME_CTL_LIST..FRAME_CTL_INFO, FRAME_CTL_TABS, FRAME_CTL_UPGRADE:
       begin
-        HandleControlFrame(Fd, AKind, APane, AData);
+        {$ifdef linux}
+        if AKind = FRAME_CTL_UPGRADE then
+          Upgrade(AIdx, AData)
+        else
+        {$endif}
+          HandleControlFrame(Fd, AKind, APane, AData);
         if (FPending[AIdx].Fd = Fd) then
         begin
           FPending[AIdx].CloseAfterWrite := True;
@@ -8318,13 +8462,16 @@ begin
       Ini.WriteInteger('session', 'attached', AttachedCount);
       Ini.WriteInteger('session', 'pid', OsGetPid);
       Ini.WriteString('session', 'pid_identity', FPidIdentity);
+      Ini.WriteString('session', 'server_version', SUPERTERM_VERSION);
+      {$ifdef linux}
+      if FExecutable <> '' then Ini.WriteInteger('session', 'upgrade', UPGRADE_FORMAT);
+      {$endif}
       Ini.WriteInteger('session', 'cpus', FAvailableCPUs);
       Ini.WriteInteger('session', 'thread_limit', FThreadLimit);
       Ini.WriteInteger('session', 'threads', 1 + FWorkerCount);
       Ini.WriteString('session', 'multithread',
         MultiThreadCode(FConfiguredThreads));
-      Ini.WriteString('session', 'created',
-        FormatDateTime('yyyy-mm-dd hh:nn:ss', Now));
+      Ini.WriteString('session', 'created', FCreated);
       // the identity the panes carry in SUPERTERM_SESSION_CHAIN
       Ini.WriteString('session', 'id', PaneSessionId);
       Ini.WriteString('session', 'client_chains', ClientChainsUnion);
@@ -8576,13 +8723,26 @@ begin
   // READY: this process is then their real parent and ReapChildren is the one
   // and only waitpid owner. Classic detach reaches this point with live PTYs
   // and is deliberately left unchanged.
-  if not SpawnInitialPanes then
+  if {$ifdef linux}(FResumeReply < 0) and {$endif}not SpawnInitialPanes then
     raise EInOutError.Create('could not start every initial session pane');
   StartPaneWorkers;
   WriteSidecar;
   SignalReady(AReadyFd, True);
   Poller := TSuperPoll.Create;
   try
+    {$ifdef linux}
+    if FResumeReply >= 0 then
+    begin
+      // Only the restored reactor can acknowledge successful adoption.
+      FPending[0].Fd := FResumeReply;
+      FPending[0].Generation := NewConnectionGeneration;
+      FPending[0].CloseAfterWrite := True;
+      FPending[0].Deadline := GetTickCount64 + CONTROL_IDLE_TIMEOUT_MS;
+      if FResumeRollback then CtlReplyErr(FResumeReply, 'rollback')
+      else CtlReplyOk(FResumeReply, SUPERTERM_VERSION);
+      FResumeReply := -1;
+    end;
+    {$endif}
     while not FStop do
     begin
       // One bad iteration must not take the session with it. Before this, an
@@ -8665,7 +8825,7 @@ begin
                 (not ClientFrameBuffered(I)) and
                 (FCommandCount < COMMAND_QUEUE_SLOTS) and
                 (FCommandBytes < COMMAND_QUEUE_BYTE_LIMIT),
-              FClients[I].OutBuf <> '');
+              (FClients[I].OutBuf <> '') or (FClients[I].HistorySources > 0));
         if FWorkerCount = 0 then
           for I := 0 to FPaneCount - 1 do
             if (FPanes[I] <> nil) and FPanes[I].Alive and
@@ -8795,7 +8955,10 @@ begin
                     DispatchClientBuffer(Ev.Index);
                 end;
                 if (FClients[Ev.Index].Fd = EventFd) and Ev.Writable then
+                begin
                   FlushClient(Ev.Index);
+                  if FClients[Ev.Index].Fd = EventFd then PumpHistory(Ev.Index);
+                end;
                 if (FClients[Ev.Index].Fd = EventFd) and
                    (Ev.Error or (Ev.Hangup and not Ev.Readable)) then
                 begin

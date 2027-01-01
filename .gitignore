@@ -4,6 +4,7 @@
 /dist/
 /Makefile
 /config.status
+/src/st_sysconfig.inc
 __pycache__/
 AUDIT-3x.md
 # compiler output, wherever it lands: a hand-run fpc with -FU src drops

@@ -1,0 +1,42 @@
+99999999999 try=TRUE valor=1215752191
+4294967297 try=TRUE valor=1
+2147483648 try=TRUE valor=-2147483648
+4294967296 try=TRUE valor=0
+session.ini titulo=[Ejemplo] arg1=[literal] arg2=[espacios]
+perfil antes titulo=["Ejemplo"] cmd=['sleep' '5']
+perfil tras copia titulo=[""Ejemplo""] cmd=[''sleep' '5'']
+sizeof(TCell)=24
+cursor_alt
+  original [abcX][][] hist=0 xy=4,0 fg=00000000 mod=0
+  copia    [Xbc][][] hist=0 xy=1,0 fg=00000000 mod=0
+color
+  original [AB][][] hist=0 xy=2,0 fg=010C2238 mod=0
+  copia    [AB][][] hist=0 xy=2,0 fg=00000000 mod=0
+color_guardado
+  original [AB][][] hist=0 xy=2,0 fg=010C2238 mod=0
+  copia    [AB][][] hist=0 xy=2,0 fg=00000000 mod=0
+teclado_partido
+  original [X][][] hist=0 xy=1,0 fg=00000000 mod=2
+  copia    [X][][] hist=0 xy=1,0 fg=00000000 mod=0
+rgb_partido
+  original [X][][] hist=0 xy=1,0 fg=010C2238 mod=0
+  copia    [X][][] hist=0 xy=1,0 fg=01000C22 mod=0
+ED0 [ABCDE][FG][KL] hist=0 xy=2,1 fg=00000000 mod=0
+ED1 [   DE][   IJ][KLMNO] hist=0 xy=2,1 fg=00000000 mod=0
+ED3 [][][] hist=0 xy=1,2 fg=00000000 mod=0
+DCH [A][][] hist=0 xy=3,0 fg=00000000 mod=0
+DEC [lqqk][][] hist=0 xy=4,0 fg=00000000 mod=0
+REP [x!][][] hist=0 xy=2,0 fg=00000000 mod=0
+IRM [Xb][][] hist=0 xy=1,0 fg=00000000 mod=0
+bce [A][][] hist=0 xy=1,0 fg=00000000 mod=0
+  bg=010C2238 borrado=00000000
+ancho [A漢B][][] hist=0 xy=4,0 fg=00000000 mod=0
+  seleccion=[A漢 B]
+combinacion [abce][][] hist=0 xy=0,1 fg=00000000 mod=0
+oculto [ATESTB][][] hist=0 xy=6,0 fg=00000000 mod=0
+  seleccion=[ATESTB]
+alt_resize [TEMP][shell][] hist=1 xy=5,0 fg=00000000 mod=0
+restaurar_wrap [ABCD][X][] hist=0 xy=1,1 fg=00000000 mod=0
+hist=3987 ancho=128 rejilla=196x45 bytes=12476027 guardar_ms=21 leer_ms=10
+hist=25000 ancho=198 rejilla=200x40 bytes=119092315 guardar_ms=144 leer_ms=132
+## main...origin/main

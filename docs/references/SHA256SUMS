@@ -1,4 +1,4 @@
 # Verify from the repository root with:
 # sha256sum -c docs/references/SHA256SUMS
 b0128957485868ccb10a987be4bf063fa320e0c6ee6cbe84aff9679384da9a48  docs/references/README.md
-f8def12c776ad70ec97345b918ee721289cd294ab6a64dd23d6bf892019a7c82  docs/references/index.md
+22d674644a716164973240de5edda49a16c8d55bfc6b40cf6f2e96f76341878f  docs/references/index.md
