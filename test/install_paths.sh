@@ -43,3 +43,14 @@ grep -Fx "PREFIX := $HOME/.local" Makefile
 grep -Fx "SYSCONFDIR := $HOME/.config/superterm" Makefile
 test "$(SUPERTERM_INI='' ./ruta)" = "$HOME/.config/superterm/superterm.ini"
 test "$(SUPERTERM_INI="$ini" ./ruta)" = "$ini"
+
+# Un paquete puede cambiar SYSCONFDIR al invocar make. Las dos operaciones
+# deben emplear esa ruta y conservar el ejemplo de la instalación anterior.
+for destino in /paquete/etc /paquete/etc/superterm/; do
+    otro="$raiz/stage/paquete/etc/superterm/superterm.ini.example"
+    make install DESTDIR="$raiz/stage" SYSCONFDIR="$destino" >> "$raiz/install.log"
+    test -f "$otro"
+    make uninstall DESTDIR="$raiz/stage" SYSCONFDIR="$destino" >> "$raiz/install.log"
+    test ! -e "$otro"
+    grep -Fx 'PRUEBA-EJEMPLO' "$ini.example"
+done

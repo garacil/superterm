@@ -133,7 +133,6 @@ case "$CONFIGDIR" in
   */superterm) ;;
   *) CONFIGDIR="$CONFIGDIR/superterm" ;;
 esac
-CONFIGDIR_ESC=$(escape_sed "$CONFIGDIR")
 PASDIR=$(printf '%s' "$CONFIGDIR" | sed "s/'/''/g")
 printf "  '%s/superterm.ini';\n" "$PASDIR" > "$PROJECT_DIR/src/st_sysconfig.inc"
 DOCDIR_ESC=$(escape_sed "$PREFIX/share/doc/superterm")
@@ -145,7 +144,6 @@ sed \
   -e "s|@PYTHON@|$PYTHON_ESC|g" \
   -e "s|@PREFIX@|$PREFIX_ESC|g" \
   -e "s|@BINDIR@|$BINDIR_ESC|g" \
-  -e "s|@CONFIGDIR@|$CONFIGDIR_ESC|g" \
   -e "s|@SYSCONFDIR@|$SYSCONFDIR_ESC|g" \
   -e "s|@DOCDIR@|$DOCDIR_ESC|g" \
   -e "s|@DATADIR@|$DATADIR_ESC|g" \

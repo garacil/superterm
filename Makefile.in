@@ -10,7 +10,12 @@ DESTDIR ?=
 PREFIX := @PREFIX@
 BINDIR := @BINDIR@
 SYSCONFDIR := @SYSCONFDIR@
-CONFIGDIR := @CONFIGDIR@
+# Resolve this after make has applied any command-line SYSCONFDIR override.
+# As in configure, accept either a configuration root or the app directory.
+CONFIGDIR := $(patsubst %/,%,$(SYSCONFDIR))
+ifeq ($(filter %/superterm,$(CONFIGDIR)),)
+CONFIGDIR := $(CONFIGDIR)/superterm
+endif
 DOCDIR := @DOCDIR@
 DATADIR := @DATADIR@
 
