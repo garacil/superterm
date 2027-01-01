@@ -1,0 +1,8 @@
+superterm 5.2.16
+--session marcador= True salida= 0 timeout= False
+antes 1     large                  local    -                    python3 /tmp/stl  200x40    3962  *
+attach marcador= True salida= 0 timeout= False
+después 1     large                  local    -                    python3 /tmp/stl  200x40    3962  *
+antes 1     large                  local    -                    python3 /tmp/stl  200x40   25000  *
+attach marcador= True salida= 0 timeout= False
+después 1     large                  local    -                    python3 /tmp/stl  200x40   25000  *

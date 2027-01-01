@@ -1,0 +1,225 @@
+---- numeros
+99999999999 try=TRUE valor=1215752191
+4294967297 try=TRUE valor=1
+2147483648 try=TRUE valor=-2147483648
+4294967296 try=TRUE valor=0
+---- guardar
+session.ini titulo=[Ejemplo] arg1=[literal] arg2=[espacios]
+perfil antes titulo=["Ejemplo"] cmd=['sleep' '5']
+perfil tras copia titulo=[""Ejemplo""] cmd=[''sleep' '5'']
+Aperturas con truncado del temporal de sesión
+15
+---- pantalla
+sizeof(TCell)=24
+cursor_alt
+  original [abcX][][] hist=0 xy=4,0 fg=00000000 mod=0
+  copia    [Xbc][][] hist=0 xy=1,0 fg=00000000 mod=0
+color
+  original [AB][][] hist=0 xy=2,0 fg=010C2238 mod=0
+  copia    [AB][][] hist=0 xy=2,0 fg=00000000 mod=0
+color_guardado
+  original [AB][][] hist=0 xy=2,0 fg=010C2238 mod=0
+  copia    [AB][][] hist=0 xy=2,0 fg=00000000 mod=0
+teclado_partido
+  original [X][][] hist=0 xy=1,0 fg=00000000 mod=2
+  copia    [X][][] hist=0 xy=1,0 fg=00000000 mod=0
+rgb_partido
+  original [X][][] hist=0 xy=1,0 fg=010C2238 mod=0
+  copia    [X][][] hist=0 xy=1,0 fg=01000C22 mod=0
+ED0 [ABCDE][FG][KL] hist=0 xy=2,1 fg=00000000 mod=0
+ED1 [   DE][   IJ][KLMNO] hist=0 xy=2,1 fg=00000000 mod=0
+ED3 [][][] hist=0 xy=1,2 fg=00000000 mod=0
+DCH [A][][] hist=0 xy=3,0 fg=00000000 mod=0
+DEC [lqqk][][] hist=0 xy=4,0 fg=00000000 mod=0
+REP [x!][][] hist=0 xy=2,0 fg=00000000 mod=0
+IRM [Xb][][] hist=0 xy=1,0 fg=00000000 mod=0
+bce [A][][] hist=0 xy=1,0 fg=00000000 mod=0
+  bg=010C2238 borrado=00000000
+ancho [A漢B][][] hist=0 xy=4,0 fg=00000000 mod=0
+  seleccion=[A漢 B]
+combinacion [abce][][] hist=0 xy=0,1 fg=00000000 mod=0
+oculto [ATESTB][][] hist=0 xy=6,0 fg=00000000 mod=0
+  seleccion=[ATESTB]
+alt_resize [TEMP][shell][] hist=1 xy=5,0 fg=00000000 mod=0
+restaurar_wrap [ABCD][X][] hist=0 xy=1,1 fg=00000000 mod=0
+hist=3987 ancho=128 rejilla=196x45 bytes=12476027 guardar_ms=23 leer_ms=10
+hist=25000 ancho=198 rejilla=200x40 bytes=119092315 guardar_ms=307 leer_ms=103
+---- bloques
+ronda,por_filas,bytes,escribir_10_ms,leer_10_ms
+1,0,12264012,41,36
+1,1,12264012,17,20
+2,1,12264012,19,19
+2,0,12264012,41,36
+3,0,12264012,40,37
+3,1,12264012,18,18
+4,1,12264012,17,17
+4,0,12264012,40,37
+5,0,12264012,40,37
+5,1,12264012,17,17
+6,1,12264012,21,21
+6,0,12264012,41,36
+7,0,12264012,41,36
+7,1,12264012,18,18
+8,1,12264012,21,19
+8,0,12264012,41,36
+9,0,12264012,41,38
+9,1,12264012,17,17
+10,1,12264012,18,24
+10,0,12264012,43,38
+11,0,12264012,45,37
+11,1,12264012,20,20
+12,1,12264012,26,27
+12,0,12264012,42,39
+---- casos
+list => 0 NAME                     PROFILE          PANES  CLIENTS  CREATED
+history                                       1        1  2027-01-01 19:36:46
+list history => 0 PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     small                  local    -                                       96x27       3  *
+capture history => 2  superterm: a target is required (SESSION[:PANE], or '.' for the only session).
+
+send . n => 2  superterm: nothing to send
+
+send . key => 2  superterm: --key needs a key name
+
+send . -- - => 2  superterm: nothing to send
+
+send . -K Enter => 0
+capture . -L 1 => 0 [usuario@portatil prueba]$
+capture . --lines 4294967297 => 0 [usuario@portatil prueba]$
+capture .:4294967297 --lines 1 => 0 [usuario@portatil prueba]$
+resize . axb => 1  superterm: bad size
+
+capture . -o $HOME/missing/a.txt => 217  An unhandled exception occurred at $0000000000516E1A:
+EFCreateError: Unable to create file "$HOME/missing/a.txt": No such file or directory
+  $0000000000516E1A
+  $0000000000516C33
+
+
+capture . -o /dev/full => 217  An unhandled exception occurred at $0000000000515FF8:
+EWriteError: Stream write error
+  $0000000000515FF8
+  $00000000004D3E82  ONDATA,  line 326 of src/st_cli.pas
+
+
+new . --class small --right => 0 superterm: pane 2 created in 'history'
+list => 0 NAME                     PROFILE          PANES  CLIENTS  CREATED
+history                                       2        1  2027-01-01 19:36:48
+list . => 0 PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     small                  local    -                                       96x27       3
+2     small                  local    -                                       64x18      63  *
+organize . tile => 0
+list . => 0 PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     small                  local    -                                       96x11       3
+2     small                  local    -                                       96x12      69  *
+close .:2 => 0
+new . --down => 0 superterm: pane 2 created in 'history'
+organize . tile => 0
+list . => 0 PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     small                  local    -                                       45x27       3
+2     shell                  local    -                                       46x27       0  *
+close .:2 => 0
+rename .:1 aaaaaaaaaaaaaaaaaaaaañ => 0 superterm: pane 1 of session "history" renamed to "aaaaaaaaaaaaaaaaaaaaañ"
+list . en bytes b'1     aaaaaaaaaaaaaaaaaaaaa\xc3 local '
+'utf-8' codec can't decode byte 0xc3 in position 126: invalid continuation byte
+rename .:1 "Ejemplo" => 0 superterm: pane 1 of session "history" renamed to ""Ejemplo""
+title literal INI """Ejemplo"""
+list . => 0 PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+capture . -o $HOME/out.txt => 3  superterm: cannot capture from session 'history'
+
+antes PREVIO, después ''
+barra  Ctrl-Q m Menu  Ctrl-Q v Split  Ctrl-Q d Detach  Ctrl-Q o Pane   [normal] off     split   hist   [+]
+pestaña off, marca ACTIVO
+
+list . => 0 PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     st-audit.UdHptT        local    -                                       45x27       0  *
+2     st-audit.UdHptT        local    -                                       46x27       0
+barra  Ctrl-Q m Menu  Ctrl-Q v Split  Ctrl-Q d Detach  Ctrl-Q o Pane    normal  off    [split]  hist   [+]
+list . => 0 PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     shell                  local    -                                       98x28       0  *
+2     shell                  local    -                                       98x28       0
+barra  Ctrl-Q m Menu  Ctrl-Q v Split  Ctrl-Q d Detach  Ctrl-Q o Pane    normal  off     split  [hist]  [+]
+list . => 0 PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     small                  local    -                                       18x6       76  *
+Comprobación de limpieza de los procesos de prueba
+
+RESULT: PASS
+---- visores
+--session TEMPORAL
+attach TEMPORAL
+Cliente 1 ['║abcX                                                                                            ▲  ']
+Cliente 2 ['║Xbc                                                                                             ▲  ']
+Daemon abcX
+Comprobación de limpieza de los procesos de prueba
+
+RESULT: PASS
+---- salida
+ventana 8358 bytes, posiciones 371 bytes en posiciones 2918
+primera línea en modo completo b'\r\r\ned97b3cc3abae2834a8028bfdefec86467a13386f039ae1439e1ebc636d2fcad53cd60adf05e810badbc81deac705c49bfed71a6c31045f6383e005dba0c41b1#'
+OPOST True datos b'\x1b[2J\x1b[Habc\r\nD\r\r\nE' segunda fila 'D    '
+daemon ['abc', '   D', 'E']
+OPOST False datos b'\x1b[2J\x1b[Habc\nD\r\nE' segunda fila '   D '
+daemon ['abc', '   D', 'E']
+Comprobación de limpieza de los procesos de prueba
+
+RESULT: PASS
+---- historial
+--session interfaz= True vivo= True
+exit= 0
+PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                                      200x40    3964  *
+
+attach interfaz= True vivo= True
+exit= 0
+Sigue disponible: 1     large                  local    -                                      200x40    3964  *
+PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                                      200x40   25000  *
+
+attach interfaz= False vivo= False
+exit= 0
+Sigue disponible: 1     large                  local    -                                      200x40   25000  *
+19:37:01.810 [842273 client tid=140093908907840] attach: AttachRemoteSession begin (build remote workspace)
+19:37:01.935 [842273 client tid=140093908907840] attach: panes=1 geom=1 desk=204x43 snapshot desk=204x43 focused=0
+19:37:01.935 [842273 client tid=140093908907840] attach: geom[0]=0,0 202x42 zoom=0 min=0
+19:37:02.554 [842282 client tid=140435053094720] attach: AttachRemoteSession begin (build remote workspace)
+19:37:02.983 [842282 client tid=140435053094720] attach: refused -- session screen snapshot timed out
+Comprobación de limpieza de los procesos de prueba
+
+RESULT: PASS
+---- etiqueta
+PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                                      200x40       0  *
+
+nombre T00 visible= True vivo= True ms= 265.92 bytes= 681
+nombre T01 visible= True vivo= True ms= 287.81 bytes= 673
+nombre T02 visible= True vivo= True ms= 273.72 bytes= 659
+PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                                      200x40    3964  *
+
+nombre T40000 visible= True vivo= True ms= 1198.1 bytes= 699
+nombre T40001 visible= True vivo= True ms= 285.4 bytes= 661
+nombre T40002 visible= True vivo= True ms= 284.59 bytes= 669
+PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                                      200x40   25000  *
+
+nombre T215000 visible= False vivo= True ms= 3208.17 bytes= 1303
+                                                                                                                                                      ▼
+╚═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════─┘
+
+ Ctrl-Q m Menu  Ctrl-Q v Split  Ctrl-Q d Detach  Ctrl-Q o Pane                                                                                                                                   [T40002][+]
+list tras cambio NAME                     PROFILE          PANES  CLIENTS  CREATED
+prueba                                        1        0  2027-01-01 19:37:12
+
+Comprobación de limpieza de los procesos de prueba
+
+RESULT: PASS
+PREFIX := /tmp/tmp.hpVmOScnQd/casa/.local
+SYSCONFDIR := /tmp/tmp.hpVmOScnQd/casa/.config/superterm
+BINDIR := /tmp/tmp.hpVmOScnQd/casa/.local/bin
+DATADIR := /tmp/tmp.hpVmOScnQd/casa/.local/share/superterm
+DOCDIR := /tmp/tmp.hpVmOScnQd/casa/.local/share/doc/superterm
+Ejemplo propio sustituido
+Fichero instalado bajo DESTDIR       /tmp/tmp.hpVmOScnQd/stage/tmp/tmp.hpVmOScnQd/casa/.config/superterm/superterm/superterm.ini
+SystemConfigFile sin variable        /etc/superterm/superterm.ini
+SystemConfigFile con variable        /tmp/tmp.hpVmOScnQd/stage/tmp/tmp.hpVmOScnQd/casa/.config/superterm/superterm/superterm.ini
+PREFIX := /usr/local
+SYSCONFDIR := /etc

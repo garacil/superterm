@@ -1,0 +1,10 @@
+ventana 8358 bytes, posiciones 371 bytes en posiciones 2918
+simulación local, posiciones sustituidas 323 bytes resultantes 6120 mismo estado en pyte
+primera línea en modo completo b'\r\r\ned97b3cc3abae2834a8028bfdefec86467a13386f039ae1439e1ebc636d2fcad53cd60adf05e810badbc81deac705c49bfed71a6c31045f6383e005dba0c41b1#'
+OPOST True datos b'\x1b[2J\x1b[Habc\r\nD\r\r\nE' segunda fila 'D    '
+daemon ['abc', '   D', 'E']
+OPOST False datos b'\x1b[2J\x1b[Habc\nD\r\nE' segunda fila '   D '
+daemon ['abc', '   D', 'E']
+Comprobación de limpieza de los procesos de prueba
+
+RESULT: PASS

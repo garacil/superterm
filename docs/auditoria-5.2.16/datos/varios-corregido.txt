@@ -1,0 +1,27 @@
+superterm 5.2.16
+--session marcador= True salida= 0 timeout= False
+antes PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                    python3 /tmp/stl  200x40   10000
+2     large                  local    -                    python3 /tmp/stl  200x40   10000
+3     large                  local    -                    python3 /tmp/stl  200x40   10000
+4     large                  local    -                    python3 /tmp/stl  200x40   10000
+5     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+attach marcador= True salida= 0 timeout= False
+después 5     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+antes PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                    python3 /tmp/stl  200x40   10000
+2     large                  local    -                    python3 /tmp/stl  200x40   10000
+3     large                  local    -                    python3 /tmp/stl  200x40   10000
+4     large                  local    -                    python3 /tmp/stl  200x40   10000
+5     large                  local    -                    python3 /tmp/stl  200x40   10000
+6     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+attach marcador= True salida= 0 timeout= False
+después 6     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+antes PANE  TITLE                  TYPE     TARGET               COMMAND          SIZE       HIST  FLAGS
+1     large                  local    -                    python3 /tmp/stl  200x40   10000  *
+2     large                  local    -                    python3 /tmp/stl  200x40   10000
+3     large                  local    -                    python3 /tmp/stl  200x40   10000
+4     large                  local    -                    python3 /tmp/stl  200x40   10000
+5     large                  local    -                    python3 /tmp/stl  200x40   10000
+attach marcador= True salida= 0 timeout= False
+después 5     large                  local    -                    python3 /tmp/stl  200x40   10000

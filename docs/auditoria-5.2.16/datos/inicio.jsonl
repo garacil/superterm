@@ -1,0 +1,17 @@
+{"mode": "window", "compression": "no", "rep": 0, "phase": "start", "ssh_ms": 567.05, "ready_ms": 168.54, "init_bytes": 14937, "cpr_ms": [0.98, 42.1, 81.11], "ssh_received": 36272}
+{"mode": "window", "compression": "no", "rep": 0, "phase": "normal", "ssh_ms": 574.34, "ready_ms": 190.31, "init_bytes": 14886, "cpr_ms": [1.07, 41.64, 88.36], "ssh_received": 48080}
+{"mode": "window", "compression": "no", "rep": 0, "phase": "acs", "ssh_ms": 591.65, "ready_ms": 90.99, "init_bytes": 14635, "cpr_ms": [2.68], "ssh_received": 35888}
+{"mode": "window", "compression": "no", "rep": 1, "phase": "acs", "ssh_ms": 578.55, "ready_ms": 57.19, "init_bytes": 14628, "cpr_ms": [1.28], "ssh_received": 36028}
+{"mode": "window", "compression": "no", "rep": 1, "phase": "normal", "ssh_ms": 582.86, "ready_ms": 193.02, "init_bytes": 14886, "cpr_ms": [1.08, 42.33, 101.57], "ssh_received": 36176}
+{"mode": "window", "compression": "no", "rep": 2, "phase": "normal", "ssh_ms": 572.3, "ready_ms": 156.79, "init_bytes": 14886, "cpr_ms": [1.03, 43.19, 102.14], "ssh_received": 36344}
+{"mode": "window", "compression": "no", "rep": 2, "phase": "acs", "ssh_ms": 568.94, "ready_ms": 89.54, "init_bytes": 14628, "cpr_ms": [1.75], "ssh_received": 35960}
+{"mode": "window", "compression": "no", "rep": 3, "phase": "acs", "ssh_ms": 567.95, "ready_ms": 88.41, "init_bytes": 14628, "cpr_ms": [6.15], "ssh_received": 46236}
+{"mode": "window", "compression": "no", "rep": 3, "phase": "normal", "ssh_ms": 573.32, "ready_ms": 188.02, "init_bytes": 14886, "cpr_ms": [2.04, 41.38, 82.05], "ssh_received": 48052}
+{"mode": "window", "compression": "no", "rep": 4, "phase": "normal", "ssh_ms": 572.26, "ready_ms": 169.78, "init_bytes": 14886, "cpr_ms": [1.84, 42.68, 84.56], "ssh_received": 36312}
+{"mode": "window", "compression": "no", "rep": 4, "phase": "acs", "ssh_ms": 575.53, "ready_ms": 60.22, "init_bytes": 14628, "cpr_ms": [2.04], "ssh_received": 46216}
+{"mode": "window", "compression": "no", "rep": 5, "phase": "acs", "ssh_ms": 592.59, "ready_ms": 94.42, "init_bytes": 14628, "cpr_ms": [0.06], "ssh_received": 35900}
+{"mode": "window", "compression": "no", "rep": 5, "phase": "normal", "ssh_ms": 585.24, "ready_ms": 200.02, "init_bytes": 14886, "cpr_ms": [0.99, 44.82, 104.75], "ssh_received": 47972}
+{"mode": "window", "compression": "no", "rep": 6, "phase": "normal", "ssh_ms": 566.14, "ready_ms": 188.05, "init_bytes": 14886, "cpr_ms": [0.93, 41.67, 97.5], "ssh_received": 48024}
+{"mode": "window", "compression": "no", "rep": 6, "phase": "acs", "ssh_ms": 573.38, "ready_ms": 84.44, "init_bytes": 14628, "cpr_ms": [0.93], "ssh_received": 35960}
+{"mode": "window", "compression": "no", "rep": 7, "phase": "acs", "ssh_ms": 577.78, "ready_ms": 83.25, "init_bytes": 14635, "cpr_ms": [0.94], "ssh_received": 35968}
+{"mode": "window", "compression": "no", "rep": 7, "phase": "normal", "ssh_ms": 565.66, "ready_ms": 203.19, "init_bytes": 14886, "cpr_ms": [1.0, 44.14, 103.26], "ssh_received": 36276}
